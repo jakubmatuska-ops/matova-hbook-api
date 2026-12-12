@@ -693,6 +693,14 @@ ok($dr['ok'] && ($dr['data']['mode'] ?? '') === 'dry_run' && ($dr['data']['would
 $setCtx('ops-write');
 $ob = envelope($availController->create_block(req('POST', ['accom_id' => 101, 'accom_num' => 1, 'from' => '2026-10-07', 'to' => '2026-10-08', 'comment' => 'painting'], ['idempotency-key' => 'ops-blk-1'])));
 eq('painting', $ob['data']['would']['comment'] ?? null, 'ops-write blocks are not tagged');
+$ob = envelope($availController->create_block(req('POST', ['accom_id' => 101, 'accom_num' => 1, 'from' => '2026-10-09', 'to' => '2026-10-10', 'comment' => ' [MATOVA-cloud] [matova-cloud]painting'], ['idempotency-key' => 'ops-blk-spoof'])));
+eq('painting', $ob['data']['would']['comment'] ?? null, 'S&P LOW-1: an ops-write key cannot create a sync-tagged block (tag stripped, any case, repeated)');
+$setCtx('admin');
+$ob = envelope($availController->create_block(req('POST', ['accom_id' => 101, 'accom_num' => 1, 'from' => '2026-10-11', 'to' => '2026-10-12', 'comment' => '[matova-cloud]'], ['idempotency-key' => 'adm-blk-spoof'])));
+eq('', $ob['data']['would']['comment'] ?? null, 'S&P LOW-1: admin cannot either (tag-only comment becomes empty)');
+$setCtx('sync');
+$sb3 = envelope($availController->create_block(req('POST', ['accom_id' => 101, 'accom_num' => 1, 'from' => '2026-10-13', 'to' => '2026-10-14', 'comment' => '[matova-cloud] resa 9'], ['idempotency-key' => 'sync-blk-3'])));
+eq('[matova-cloud] resa 9', $sb3['data']['would']['comment'] ?? null, 'sync key: a tag it sends itself is not doubled');
 $GLOBALS['wpdb']->query("DELETE FROM wp_hb_accom_blocked WHERE id IN (901, 902, 903)");
 $p = new ReflectionProperty('MHA_Auth', 'ctx'); $p->setAccessible(true); $p->setValue(null, $ctxBeforeSync);
 // /events: reservation.created never carries guest form data, notes or contact (new and pre-2.4.2 rows).

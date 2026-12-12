@@ -131,6 +131,9 @@ class MHA_Availability_Controller extends MHA_Controller {
                 $comment = MHA_Request::string_param($req, 'comment', false, 1000);
                 if (is_wp_error($comment)) { return $comment; }
                 $comment = $comment ?: '';
+                // Only a sync key may create a block that carries the sync tag (S&P LOW-1): strip any
+                // leading tag, in any case and repeated, from what the caller sent before deciding.
+                $comment = preg_replace('/^(?:\s*' . preg_quote(MHA_Auth::SYNC_BLOCK_TAG, '/') . '\s*)+/i', '', $comment);
                 if (MHA_Auth::is_sync_caller()) {
                     // Every block a sync key creates carries the tag, so it can only ever remove its own.
                     $comment = trim(MHA_Auth::SYNC_BLOCK_TAG . ' ' . $comment);
