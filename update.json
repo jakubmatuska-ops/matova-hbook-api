@@ -18,6 +18,12 @@
         "download_url": "https://github.com/jakubmatuska-ops/matova-hbook-api/releases/download/v2.4.1/matova-hbook-api.zip",
         "sha256": "ab35d144e7b88787a9fb56ce2b11710f17e210d427405dfec14321edac4ac973",
         "signature": "rqO4VBJ5iR4CDi91XoARsxguECMZjeT060+hnEC6XU4E12NC6T94DOiG1s3S1eyYnhf1W5dDpSS2ozsEPvAtBQ=="
+      },
+      "kempsrdicko.cz": {
+        "version": "2.4.1",
+        "download_url": "https://github.com/jakubmatuska-ops/matova-hbook-api/releases/download/v2.4.1/matova-hbook-api.zip",
+        "sha256": "ab35d144e7b88787a9fb56ce2b11710f17e210d427405dfec14321edac4ac973",
+        "signature": "rqO4VBJ5iR4CDi91XoARsxguECMZjeT060+hnEC6XU4E12NC6T94DOiG1s3S1eyYnhf1W5dDpSS2ozsEPvAtBQ=="
       }
     },
     "candidate": {
@@ -29,8 +35,8 @@
       },
       "started_at": "2026-12-12T06:48:29.219Z",
       "stage": 2,
-      "phase": "assign",
-      "phase_at": "2026-12-12T10:27:10.725Z",
+      "phase": "update",
+      "phase_at": "2026-12-12T10:35:32.381Z",
       "verified": {
         "borny": "2026-12-12T09:03:31.587Z",
         "passage": "2026-12-12T10:27:10.725Z"
