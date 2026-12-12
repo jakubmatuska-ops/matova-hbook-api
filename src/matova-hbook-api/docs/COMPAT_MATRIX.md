@@ -96,7 +96,8 @@ clearly-named metrics plus the existing `occupied` list (kept for back-compat):
   `payments_logs` array only with `?include=payments`. The default response carries
   `customer_id` only. `read` scope is sufficient (no higher scope required); the
   omission-by-default is the privacy default. The response `meta` records
-  `pii_included` and the `include` list.
+  `pii_included`, `pii_fields` (exactly which customer fields are present) and
+  the `include` list.
 - **The compat shim is the sanctioned home of the full legacy flat shape (incl.
   inline PII):** `mha_legacy_shim=on` reproduces the exact legacy
   `resort-dashboard/v1` row (`customer_name`/`first_name`/`last_name`/`email`/
