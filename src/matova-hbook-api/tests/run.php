@@ -569,7 +569,23 @@ ok(!isset($d3['customer']) && !isset($d3['first_name']) && !isset($d3['email']) 
 ok(array_key_exists('customer_id', $d3) && $d3['customer_id'] === 3, 'default carries customer_id only');
 eq(false, $def['meta']['pii_included'], 'meta records pii_included=false by default');
 
-// include=guest: PII appears; meta records it.
+// HBOOK-API-02 (2.4.2): include=guest on reservation routes needs ops-write+; guest_name stays at read.
+$ctxBeforeGuest = MHA_Auth::context();
+$setCtx('read');
+$r = $resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'guest']));
+eq(403, $r->get_status(), 'read key: /reservations include=guest -> 403');
+ok(strpos(json_encode(envelope($r)), 'example.test') === false, 'read key: the 403 carries no e-mail');
+$r = $resController->show(req('GET', ['id' => 1, 'include' => 'guest_name,guest']));
+eq(403, $r->get_status(), 'read key: /reservations/{id} include=guest_name,guest -> 403');
+$r = $resController->show(req('GET', ['id' => 424242, 'include' => 'guest']));
+eq(403, $r->get_status(), 'read key: include=guest on a missing id is 403 too (no existence oracle)');
+$gr = envelope($resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'guest_name'])));
+ok($gr['ok'] ?? false, 'read key: include=guest_name still allowed');
+$setCtx(null);
+eq(403, $resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'guest']))->get_status(), 'no principal: include=guest -> 403');
+$setCtx('ops-write');
+
+// include=guest (ops-write key): PII appears; meta records it.
 $g = envelope($resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'guest'])));
 $g3 = null; foreach ($g['data']['reservations'] as $r) { if ($r['id'] === 3) { $g3 = $r; } }
 ok($g3 && isset($g3['customer']) && $g3['customer']['first_name'] === 'Eva' && $g3['customer']['email'] === 'eva.dvorak@example.test', 'include=guest adds customer PII');
@@ -598,6 +614,7 @@ $gb = envelope($resController->index(req('GET', ['from' => '2026-07-01', 'to' =>
 $gb3 = null; foreach ($gb['data']['reservations'] as $r) { if ($r['id'] === 3) { $gb3 = $r; } }
 ok($gb3 && $gb3['customer']['email'] === 'eva.dvorak@example.test' && array_key_exists('special_requests', $gb3), 'guest + guest_name: full guest shape wins');
 eq(['first_name', 'last_name', 'email', 'phone', 'special_requests'], $gb['meta']['pii_fields'], 'meta pii_fields lists all fields when guest is included');
+$p = new ReflectionProperty('MHA_Auth', 'ctx'); $p->setAccessible(true); $p->setValue(null, $ctxBeforeGuest);
 // HBOOK-API-01 (2.4.2): raw additional_info / admin_comment only with include=notes.
 ok($d3 && !array_key_exists('additional_info', $d3) && !array_key_exists('admin_comment', $d3), 'default row carries neither additional_info nor admin_comment');
 ok($gn3 && !array_key_exists('additional_info', $gn3) && !array_key_exists('admin_comment', $gn3), 'guest_name row carries neither additional_info nor admin_comment');

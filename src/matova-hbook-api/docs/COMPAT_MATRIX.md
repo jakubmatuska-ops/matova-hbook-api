@@ -107,6 +107,10 @@ clearly-named metrics plus the existing `occupied` list (kept for back-compat):
   `nb_resa` need `?include=guest` AND a key of scope ops-write or above;
   `include=guest` on a read key is 403 `forbidden`. Before 2.4.2 a read key got
   every field.
+- **`include=guest` on `/reservations` and `/reservations/{id}` (2.4.2,
+  HBOOK-API-02):** needs a key of scope ops-write or above (403 `forbidden`
+  otherwise, checked before the lookup). Read keys use `include=guest_name`.
+  This replaces the earlier "read scope is sufficient" for the `guest` token.
 - **`GET /reservations/search` (2.4.2, HBOOK-API-02):** a read key matches on
   reservation id, alphanum_id, uid and the guest's first/last name only; e-mail,
   phone and address match only for ops-write and above.

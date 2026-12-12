@@ -1128,7 +1128,8 @@ components:
       description: |
         Comma-separated opt-in tokens; everything is off by default and the
         response `meta` records `include`, `pii_included` and `pii_fields`.
-        `guest`: customer first/last name, e-mail, phone, special_requests.
+        `guest`: customer first/last name, e-mail, phone, special_requests;
+        needs a key of scope ops-write or above (2.4.2), else 403 `forbidden`.
         `guest_name` (2.4.1): only `customer: {id, first_name, last_name}`.
         `notes` (2.4.2): the raw guest form `additional_info` and staff
         `admin_comment`. `payments`: the full `payments_logs` array.
