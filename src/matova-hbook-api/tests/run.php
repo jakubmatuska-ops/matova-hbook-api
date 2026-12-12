@@ -951,6 +951,20 @@ echo "\n[staged rollout — release selection]\n";
     MHA_Cloud_Pull::run();
     eq(2, count($W->renamed), 'erasure also renames an already-cancelled record');
 
+    // Booking left the property: cancelled with an empty name → name blanked, record cancelled; back later → new record.
+    $pages[] = $page([$item('MC-9')]);
+    MHA_Cloud_Pull::run();
+    $rid9 = MHA_Cloud_Pull::map_get('MC-9#0')['resa_id'];
+    $nR = count($W->renamed); $nC = count($W->cancelled); $nN = count($W->created);
+    $pages[] = $page([$item('MC-9', ['version' => 2, 'status' => 'cancelled', 'guest' => ['first_name' => '', 'last_name' => '']])]);
+    $r = MHA_Cloud_Pull::run();
+    ok(($r['cancelled'] ?? 0) === 1 && end($W->cancelled) === $rid9, 'an item with an empty name is accepted and cancels the HBook record');
+    eq([$rid9, '', ''], end($W->renamed), 'the name is blanked in HBook when the booking leaves the property');
+    $pages[] = $page([$item('MC-9', ['version' => 3])]);
+    $r = MHA_Cloud_Pull::run();
+    ok(($r['created'] ?? 0) === 1 && count($W->created) === $nN + 1 && MHA_Cloud_Pull::map_get('MC-9#0')['resa_id'] !== $rid9, 'a booking that comes back is recorded afresh');
+    ok(count($W->renamed) === $nR + 1 && count($W->cancelled) === $nC + 1, 'the old cancelled record is not renamed back or touched again');
+
     // Bad items and feed errors.
     $pages[] = $page([['reference' => 'x y', 'status' => 'confirmed'], $item('MC-4', ['check_out' => '2027-06-30']), $item('MC-5', ['units' => [['hbook_accom_id' => 0]]]), $item('MC-6', ['version' => 0])]);
     $r = MHA_Cloud_Pull::run();

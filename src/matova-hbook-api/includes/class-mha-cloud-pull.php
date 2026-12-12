@@ -184,8 +184,14 @@ class MHA_Cloud_Pull {
         // Stale or repeated delivery: nothing to do.
         if ($map && $v['version'] <= (int) $map['version']) { return 'skipped'; }
 
-        // Name changed in Cloud (e.g. GDPR erasure → 'Erased guest #…'): HBook must not keep the old name.
-        // The mapping keeps only a hash of the name, never the name itself.
+        // A booking that left the property and came back (confirmed after our cancel): record it afresh; the old
+        // HBook reservation stays cancelled (and keeps its blanked name).
+        if ($map && $map['status'] === 'cancelled' && $v['status'] === 'confirmed') {
+            $map = null;
+        }
+
+        // Name changed in Cloud (GDPR erasure → 'Erased guest #…', or blanked when the booking left the property):
+        // HBook must not keep the old name. The mapping keeps only a hash of the name, never the name itself.
         if ($map && !empty($map['resa_id']) && ($map['name_hash'] ?? '') !== self::name_hash($v)) {
             if (!$live) { return 'would'; }
             $r = self::writer()->rename((int) $map['resa_id'], $v['first_name'], $v['last_name']);
