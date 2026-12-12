@@ -88,6 +88,19 @@ class MHA_HBook {
         ];
     }
 
+    /**
+     * HBOOK-API-01 (2.4.2): the raw guest form JSON (`additional_info`) and the
+     * staff notes (`admin_comment`) leave WordPress only with `include=notes`.
+     * shape_resa keeps them for internal callers (legacy shim, audit store);
+     * every read endpoint passes its rows through here before responding.
+     */
+    public static function redact_notes(array $row, $include_notes = false) {
+        if (!$include_notes) {
+            unset($row['additional_info'], $row['admin_comment']);
+        }
+        return $row;
+    }
+
     /** Sum of a payments_logs JSON structure (HBook's real paid model). */
     public static function payments_sum($payments_logs) {
         $logs = self::json_col($payments_logs);

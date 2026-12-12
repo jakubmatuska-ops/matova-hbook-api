@@ -546,6 +546,25 @@ $gb = envelope($resController->index(req('GET', ['from' => '2026-07-01', 'to' =>
 $gb3 = null; foreach ($gb['data']['reservations'] as $r) { if ($r['id'] === 3) { $gb3 = $r; } }
 ok($gb3 && $gb3['customer']['email'] === 'eva.dvorak@example.test' && array_key_exists('special_requests', $gb3), 'guest + guest_name: full guest shape wins');
 eq(['first_name', 'last_name', 'email', 'phone', 'special_requests'], $gb['meta']['pii_fields'], 'meta pii_fields lists all fields when guest is included');
+// HBOOK-API-01 (2.4.2): raw additional_info / admin_comment only with include=notes.
+ok($d3 && !array_key_exists('additional_info', $d3) && !array_key_exists('admin_comment', $d3), 'default row carries neither additional_info nor admin_comment');
+ok($gn3 && !array_key_exists('additional_info', $gn3) && !array_key_exists('admin_comment', $gn3), 'guest_name row carries neither additional_info nor admin_comment');
+ok($g3 && !array_key_exists('additional_info', $g3) && !array_key_exists('admin_comment', $g3), 'guest row carries neither (special_requests is the parsed form)');
+$nt = envelope($resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'notes'])));
+$nt3 = null; foreach ($nt['data']['reservations'] as $r) { if ($r['id'] === 3) { $nt3 = $r; } }
+ok($nt3 && array_key_exists('additional_info', $nt3) && array_key_exists('admin_comment', $nt3), 'include=notes adds additional_info and admin_comment');
+ok($nt3 && !isset($nt3['customer']), 'include=notes alone adds no customer object');
+eq(true, $nt['meta']['pii_included'], 'meta records pii_included=true with include=notes');
+eq(['additional_info', 'admin_comment'], $nt['meta']['pii_fields'], 'meta pii_fields lists the note fields');
+$shn = envelope($resController->show(req('GET', ['id' => 1])));
+ok(!array_key_exists('additional_info', $shn['data']) && !array_key_exists('admin_comment', $shn['data']), '/reservations/{id} default carries neither note field');
+$sr = envelope($resController->search(req('GET', ['q' => '1'])));
+$srOk = true; foreach ($sr['data']['reservations'] as $r) { if (array_key_exists('additional_info', $r) || array_key_exists('admin_comment', $r)) { $srOk = false; } }
+ok(count($sr['data']['reservations']) > 0 && $srOk, '/reservations/search default carries neither note field');
+$dy = envelope($opsController->day(req('GET', ['date' => '2026-07-04'])));
+$dyRows = array_merge($dy['data']['arrivals'], $dy['data']['departures'], $dy['data']['in_house']);
+$dyOk = true; foreach ($dyRows as $r) { if (array_key_exists('additional_info', $r) || array_key_exists('admin_comment', $r)) { $dyOk = false; } }
+ok(count($dyRows) > 0 && $dyOk, '/day/{date} rows carry neither note field');
 $sgn = envelope($resController->show(req('GET', ['id' => 1, 'include' => 'GUEST_NAME'])));
 ok(isset($sgn['data']['customer']) && !array_key_exists('email', $sgn['data']['customer']) && !array_key_exists('special_requests', $sgn['data']), '/reservations/{id} include=guest_name (case-insensitive) is name-only');
 

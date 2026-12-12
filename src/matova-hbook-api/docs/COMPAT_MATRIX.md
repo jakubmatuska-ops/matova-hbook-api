@@ -92,7 +92,10 @@ clearly-named metrics plus the existing `occupied` list (kept for back-compat):
 - **PII is gated, OFF by default.** Customer `first_name`/`last_name`/`email`/
   `phone` and `special_requests` appear only with `?include=guest`;
   `?include=guest_name` (2.4.1) adds only `customer: {id, first_name, last_name}`
-  for clients that need a name but never contact details; the full
+  for clients that need a name but never contact details. The raw guest form
+  JSON `additional_info` and the staff notes `admin_comment` appear only with
+  `?include=notes` (2.4.2; before that every row carried them); `/day/{date}`
+  never carries them. The full
   `payments_logs` array only with `?include=payments`. The default response carries
   `customer_id` only. `read` scope is sufficient (no higher scope required); the
   omission-by-default is the privacy default. The response `meta` records
