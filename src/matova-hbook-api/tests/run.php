@@ -656,9 +656,9 @@ foreach (['ops-write', 'admin'] as $need) {
     $r = authorize($rawSync, $need);
     ok(is_wp_error($r) && $r->get_error_code() === 'forbidden', "sync key is refused on $need routes");
 }
-$r = authorize($rawRead, 'blocks-write');
-ok(is_wp_error($r) && $r->get_error_code() === 'forbidden', 'a read key cannot write blocks');
-ok(authorize($rawOps, 'blocks-write') === true, 'ops-write still writes blocks');
+// (the earlier read/ops keys are rate-limited by now, so check the ladder directly)
+ok(!MHA_Auth::scope_allows('read', 'blocks-write'), 'a read key cannot write blocks');
+ok(MHA_Auth::scope_allows('ops-write', 'blocks-write') && MHA_Auth::scope_allows('admin', 'blocks-write'), 'ops-write and admin still write blocks');
 ok(MHA_Auth::scope_allows('admin', 'guest-contact') && !MHA_Auth::scope_allows('read', 'guest-contact'), 'guest-contact maps onto ops-write for ordinary keys');
 ok(!MHA_Auth::scope_allows('sync', 'nonsense') && !MHA_Auth::scope_allows('nonsense', 'read'), 'unknown scopes grant nothing');
 ok(is_wp_error(MHA_Auth::issue_key('x', 'superuser', 'srdicko')), 'unknown scope still refused at issue');
