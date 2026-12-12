@@ -68,3 +68,17 @@ Status set: `pending, new, confirmed, waiting_payment, cancelled, multi_resa_pen
 
 ## 10. Tests
 Stub WP (`$wpdb`, `add_action/apply_filters`, `WP_REST_Request/Response`, `WP_Error`, `get_option`, transients) + a SQLite DB seeded with fixtures mirroring the §8 tables. Cover: auth (constant-time match, scope enforcement, query-string key rejected, unknown/revoked key rejected, rate limit), envelope shape, idempotency (replay returns same, conflicting body → 409), request validation, read controllers' SQL/shaping against fixtures, write controllers in `dry_run` (native method NOT called, audit written). Mutations run only against the SQLite fixture, never live.
+
+## MATOVA Cloud → HBook record-only pull (2.6.0, CLD-572)
+- The site pulls its own website bookings from MATOVA Cloud; Cloud never calls HBook. See `includes/class-mha-cloud-pull.php`.
+- **Off unless both hold:**
+  - wp-config defines `MATOVA_CLOUD_FEED_URL` (https) and `MATOVA_CLOUD_FEED_KEY`;
+  - `mha_write_mode['cloud_pull']` is explicitly `dry_run` or `live` (the `default` mode never applies).
+- **Record-only:**
+  - status confirmed, origin `matova-cloud`, no payment;
+  - the HBook customer gets the name only (no e-mail or phone), so HBook can never e-mail the guest. Contact goes into the staff comment.
+  - The unit number is picked free inside the inventory lock; a taken unit gives 409.
+- **Mapping and changes:**
+  - Idempotent per Cloud reference, in the plugin's own options; never from request input.
+  - Newer `updated_at` only. Cancellations cancel the mapped record. Date or unit changes are not applied: staff are alerted to fix them by hand.
+- **Alerts:** every refusal e-mails the resort's HBook address (else the WP admin e-mail) at once, once per reason, and shows a wp-admin notice. A feed silent for 30 minutes alerts too.
