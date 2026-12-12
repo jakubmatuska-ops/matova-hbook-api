@@ -6,7 +6,14 @@
   "requires_php": "7.4",
   "changelog": "include=guest_name: name-only customer for reservations (2.4.1) (#2)\n\n* include=guest_name: name-only customer for reservations (2.4.1)\n\nAdds an include token that returns customer {id, first_name, last_name}\nwithout email, phone or special_requests, for clients (JARVIS) that need a\nname but never contact details. read scope as before. meta.pii_included is\ntrue for guest or guest_name; new meta.pii_fields lists exactly which\ncustomer fields the response carries. guest + guest_name: full guest wins.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* parse_include: pii and pii_fields set on the no-include path too\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* docs: meta.pii_fields in COMPAT_MATRIX\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Jakub Matuška <jakubmatuska@MacBook-Pro-2.local>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\n",
   "rollout": {
-    "by_site": {},
+    "by_site": {
+      "chatkyborny.cz": {
+        "version": "2.4.1",
+        "download_url": "https://github.com/jakubmatuska-ops/matova-hbook-api/releases/download/v2.4.1/matova-hbook-api.zip",
+        "sha256": "ab35d144e7b88787a9fb56ce2b11710f17e210d427405dfec14321edac4ac973",
+        "signature": "rqO4VBJ5iR4CDi91XoARsxguECMZjeT060+hnEC6XU4E12NC6T94DOiG1s3S1eyYnhf1W5dDpSS2ozsEPvAtBQ=="
+      }
+    },
     "candidate": {
       "release": {
         "version": "2.4.1",
@@ -16,8 +23,8 @@
       },
       "started_at": "2026-12-12T06:48:29.219Z",
       "stage": 0,
-      "phase": "assign",
-      "phase_at": "2026-12-12T06:48:29.219Z",
+      "phase": "update",
+      "phase_at": "2026-12-12T06:48:45.904Z",
       "verified": {},
       "baseline": {},
       "strikes": 0,
