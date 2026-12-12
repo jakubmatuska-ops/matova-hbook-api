@@ -817,6 +817,54 @@ class MHA_HBook {
     /* ================================================================ WRITES */
 
     /** Confirm/cancel a single reservation via update_resa_status. */
+    /**
+     * 2.6.0 (CLD-572): record-only reservation for a MATOVA Cloud booking, called only by MHA_Cloud_Pull.
+     * Gate kind `cloud_pull` (explicit, never the default mode). Inside the inventory lock: picks a free unit
+     * number when none is given and refuses (409) when the unit is taken, so HBook never double-books.
+     */
+    public static function create_record_only(array $payload) {
+        if (MHA_Cloud_Pull::mode() !== 'live') { return self::write_disabled('cloud_pull is not live.'); }
+        return self::with_inventory_lock(function () use ($payload) {
+            $aid = (int) ($payload['accom_id'] ?? 0);
+            $want = (int) ($payload['accom_num'] ?? 0);
+            $av = self::availability($payload['check_in'], $payload['check_out'], $aid);
+            $taken = [];
+            foreach ((array) ($av['occupied'] ?? []) as $o) {
+                if ((int) $o['accom_id'] === $aid) { $taken[(int) $o['accom_num']] = true; }
+            }
+            if ($want > 0) {
+                if (isset($taken[$want])) { return new WP_Error('conflict', 'Unit ' . $aid . '/' . $want . ' is already taken in HBook for these dates.', ['status' => 409]); }
+            } else {
+                $total = self::accom_total_units($aid);
+                for ($n = 1; $n <= $total; $n++) { if (!isset($taken[$n])) { $want = $n; break; } }
+                if ($want === 0) { return new WP_Error('conflict', 'No free unit of accommodation ' . $aid . ' in HBook for these dates.', ['status' => 409]); }
+            }
+            $payload['accom_num'] = $want;
+            return self::create_reservation_unlocked($payload, 'cloud_pull');
+        });
+    }
+
+    /**
+     * 2.6.0 (CLD-572): replace the guest name on a reservation MHA_Cloud_Pull recorded (e.g. Cloud erased the
+     * guest under GDPR and now sends 'Erased guest #…'). Name fields only; the record-only customer is per booking.
+     */
+    public static function rename_record_only($id, $first_name, $last_name) {
+        if (MHA_Cloud_Pull::mode() !== 'live') { return self::write_disabled('cloud_pull is not live.'); }
+        global $wpdb;
+        $resa = self::t('resa');
+        $cid = (int) $wpdb->get_var($wpdb->prepare("SELECT customer_id FROM {$resa} WHERE id = %d", (int) $id));
+        if ($cid < 1) { return new WP_Error('not_found', 'Reservation has no customer.', ['status' => 404]); }
+        return self::update_guest($cid, ['first_name' => (string) $first_name, 'last_name' => (string) $last_name], 'cloud_pull');
+    }
+
+    /** 2.6.0 (CLD-572): cancel a reservation that MHA_Cloud_Pull itself recorded. */
+    public static function cancel_record_only($id) {
+        if (MHA_Cloud_Pull::mode() !== 'live') { return self::write_disabled('cloud_pull is not live.'); }
+        return self::with_inventory_lock(function () use ($id) {
+            return self::set_status_unlocked((int) $id, 'cancelled', 'cloud_pull');
+        });
+    }
+
     public static function set_status($id, $status) {
         // Re-activating a reservation / blocking a unit changes inventory too.
         return self::with_inventory_lock(function () use ($id, $status) {
@@ -824,9 +872,9 @@ class MHA_HBook {
         });
     }
 
-    private static function set_status_unlocked($id, $status) {
+    private static function set_status_unlocked($id, $status, $gate_kind = 'status') {
         $would = ['action' => 'set_status', 'id' => (int) $id, 'status' => $status];
-        $g = self::gate('status', $would);
+        $g = self::gate($gate_kind, $would);
         if ($g !== null) { return $g; }
 
         $hb = self::hb();
@@ -1428,9 +1476,9 @@ class MHA_HBook {
     }
 
     /** Update guest fields on hb_customers.info via native update_customer*. */
-    public static function update_guest($customer_id, array $fields) {
+    public static function update_guest($customer_id, array $fields, $gate_kind = 'guest') {
         $would = ['action' => 'update_guest', 'customer_id' => (int) $customer_id, 'fields' => $fields];
-        $g = self::gate('guest', $would);
+        $g = self::gate($gate_kind === 'cloud_pull' ? 'cloud_pull' : 'guest', $would);
         if ($g !== null) { return $g; }
 
         $hb = self::hb();
@@ -1595,9 +1643,9 @@ class MHA_HBook {
         });
     }
 
-    private static function create_reservation_unlocked(array $payload) {
+    private static function create_reservation_unlocked(array $payload, $gate_kind = 'create') {
         $would = ['action' => 'create_reservation', 'payload' => $payload];
-        $g = self::gate('create', $would);
+        $g = self::gate($gate_kind, $would);
         if ($g !== null) { return $g; }
 
         $hb = self::hb();

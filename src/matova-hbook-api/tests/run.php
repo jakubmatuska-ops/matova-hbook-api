@@ -821,6 +821,199 @@ echo "\n[staged rollout — release selection]\n";
     ok(MHA_Updater::site_host() === 'example.test', 'site host is derived from the site address');
 })();
 
+// 2.6.0 CLD-572: MATOVA Cloud website bookings → HBook record-only, pulled by the site (off by default).
+(function () {
+    $W = new class {
+        public $created = []; public $cancelled = []; public $refuse = null; public $next = 500;
+        public function create(array $p) { if ($this->refuse) { return new WP_Error('conflict', $this->refuse, ['status' => 409]); } $this->created[] = $p; return ['id' => $this->next++]; }
+        public function cancel($id) { $this->cancelled[] = $id; return ['id' => $id, 'status' => 'cancelled']; }
+        public $renamed = [];
+        public function rename($id, $f, $l) { $this->renamed[] = [$id, $f, $l]; return ['mode' => 'live']; }
+    };
+    $mail = [];
+    MHA_Cloud_Pull::$writer = $W;
+    MHA_Cloud_Pull::$mailer = function ($to, $sub, $body) use (&$mail) { $mail[] = [$to, $sub, $body]; };
+    MHA_Cloud_Pull::$now = 1000000;
+    update_option('admin_email', 'staff@example.test'); // alert recipient (resorts use hb_email_default_address)
+    $pages = []; $calls = [];
+    MHA_Cloud_Pull::$fetcher = function ($url, $h) use (&$pages, &$calls) { $calls[] = [$url, $h]; return array_shift($pages) ?: [200, json_encode(['items' => [], 'next_cursor' => '', 'has_more' => false])]; };
+    $item = function ($ref, $over = []) {
+        return array_merge(['reference' => $ref, 'status' => 'confirmed', 'version' => 1, 'check_in' => '2027-07-01', 'check_out' => '2027-07-04',
+            'units' => [['hbook_accom_id' => 101, 'hbook_accom_num' => null, 'adults' => 2, 'children' => 1]],
+            'guest' => ['first_name' => 'Eva', 'last_name' => 'Testova', 'email' => 'eva@example.test', 'phone' => '+420600000009', 'country' => 'CZ'],
+            'total' => 459000, 'currency' => 'CZK'], $over);
+    };
+    $page = function (array $items, $cursor = 'c1', $more = false) { return [200, json_encode(['items' => $items, 'next_cursor' => $cursor, 'has_more' => $more])]; };
+
+    // Off by default: no constants, no mode.
+    eq('off', MHA_Cloud_Pull::run()['mode'], 'cloud pull is off without wp-config constants and an explicit mode');
+    ok(count($calls) === 0, 'off: the feed is never called');
+    define('MATOVA_CLOUD_FEED_URL', 'https://cloud.example.test/v1/properties/p1/website-bookings');
+    define('MATOVA_CLOUD_FEED_KEY', str_repeat('k', 40));
+    update_option('mha_write_mode', ['default' => 'live']);
+    eq('off', MHA_Cloud_Pull::mode(), "the 'default' write mode never switches cloud pull on");
+    eq('off', MHA_Cloud_Pull::run()['mode'], 'constants alone do not enable it');
+
+    // dry_run: reads the feed, writes nothing, keeps the cursor.
+    update_option('mha_write_mode', ['cloud_pull' => 'dry_run']);
+    $pages[] = $page([$item('MC-1')]);
+    $r = MHA_Cloud_Pull::run();
+    eq(1, $r['would'] ?? 0, 'dry_run reports what it would record');
+    ok(count($W->created) === 0 && get_option('mha_cloud_cursor', '') === '', 'dry_run writes nothing and keeps the cursor');
+    ok(strpos($calls[0][1]['Authorization'], 'Bearer ') === 0 && strpos($calls[0][0], 'cursor=') === false, 'feed call carries the bearer key; first call has no cursor');
+    ok(strpos($calls[0][0], str_repeat('k', 40)) === false, 'the key is never put in the URL');
+
+    // live: create once, record-only payload.
+    update_option('mha_write_mode', ['cloud_pull' => 'live']);
+    $pages[] = $page([$item('MC-1')], 'c1');
+    $r = MHA_Cloud_Pull::run();
+    eq(1, $r['created'] ?? 0, 'live: a new Cloud booking is recorded in HBook');
+    $p = $W->created[0];
+    eq('confirmed', $p['status'], 'record is confirmed');
+    eq('matova-cloud', $p['origin'], 'record carries origin matova-cloud');
+    eq(['first_name' => 'Eva', 'last_name' => 'Testova'], $p['customer'], 'HBook customer gets the name only (no e-mail, so HBook can never e-mail the guest)');
+    ok(!isset($p['payment']) && !isset($p['paid']) && !isset($p['amount_to_pay']), 'no payment is recorded in HBook');
+    ok(strpos($p['admin_comment'], 'MC-1') !== false && strpos($p['admin_comment'], 'Kontakt v MATOVA Cloud') !== false, 'staff comment carries the reference and points to Cloud for contact');
+    ok(strpos(json_encode($p), 'eva@example.test') === false && strpos(json_encode($p), '600000009') === false, 'no guest e-mail or phone anywhere in the HBook record');
+    eq(4590.0, (float) $p['price'], 'price is the Cloud total in major units');
+    eq(0, $p['accom_num'], 'no unit number from Cloud: HBook bridge picks a free one');
+    eq('c1', get_option('mha_cloud_cursor'), 'live: cursor advances');
+    eq(500, MHA_Cloud_Pull::map_get('MC-1#0')['resa_id'] ?? null, 'mapping stores the HBook reservation id');
+    $pages[] = $page([$item('MC-1')], 'c2');
+    $r = MHA_Cloud_Pull::run();
+    ok(count($W->created) === 1 && ($r['skipped'] ?? 0) === 1, 'the same delivery twice creates one record');
+    ok(strpos(end($calls)[0], 'cursor=c1') !== false, 'the stored cursor is sent');
+
+    // Changes in Cloud: not applied, staff alerted once.
+    $mail = [];
+    $pages[] = $page([$item('MC-1', ['check_out' => '2027-07-05', 'version' => 2])]);
+    $r = MHA_Cloud_Pull::run();
+    ok(($r['failed'] ?? 0) === 1 && count($W->created) === 1, 'a date change is not applied automatically');
+    ok(count($mail) === 1 && strpos($mail[0][2], 'by hand') !== false, 'staff get one immediate e-mail for the change');
+    $pages[] = $page([$item('MC-1', ['check_out' => '2027-07-05', 'version' => 3])]);
+    MHA_Cloud_Pull::run();
+    eq(1, count($mail), 'the same unresolved change does not e-mail again');
+    ok(isset(MHA_Cloud_Pull::failures()['MC-1#0']), 'the change stays listed for staff');
+
+    // Cancellation follows; old versions are ignored.
+    $pages[] = $page([$item('MC-1', ['status' => 'cancelled', 'version' => 4])]);
+    $r = MHA_Cloud_Pull::run();
+    ok(($r['cancelled'] ?? 0) === 1 && $W->cancelled === [500], 'a Cloud cancellation cancels the mapped HBook record');
+    ok(!isset(MHA_Cloud_Pull::failures()['MC-1#0']), 'resolved items leave the staff list');
+    $pages[] = $page([$item('MC-1', ['version' => 1])]);
+    MHA_Cloud_Pull::run();
+    ok(count($W->created) === 1 && count($W->cancelled) === 1, 'an older version is ignored');
+    $pages[] = $page([$item('MC-2', ['status' => 'cancelled'])]);
+    MHA_Cloud_Pull::run();
+    ok(count($W->cancelled) === 1, 'cancelling a booking HBook never recorded touches nothing');
+
+    // HBook refusal: Cloud booking unaffected, staff alerted, retried next pull.
+    $mail = [];
+    $W->refuse = 'Upstream text with eva@example.test that must not reach an alert';
+    $pages[] = $page([$item('MC-3')]);
+    $r = MHA_Cloud_Pull::run();
+    ok(($r['failed'] ?? 0) === 1 && count($mail) === 1 && strpos($mail[0][1], 'MC-3') !== false, 'an HBook refusal alerts staff at once, naming the booking');
+    ok(strpos($mail[0][2], 'eva@example.test') === false && strpos($mail[0][2], '(conflict)') !== false, 'alert reasons are fixed strings: error code only, never upstream text');
+    ok(MHA_Cloud_Pull::map_get('MC-3#0') === null, 'a refused booking is not marked as recorded');
+    $W->refuse = null;
+    $pages[] = $page([$item('MC-3')]);
+    $r = MHA_Cloud_Pull::run();
+    ok(($r['created'] ?? 0) === 1 && !isset(MHA_Cloud_Pull::failures()['MC-3#0']), 'the next pull records it and clears the alert');
+
+    // Several units: one HBook record each; whole total on the first; a removed unit alerts.
+    $two = [['hbook_accom_id' => 101, 'adults' => 2], ['hbook_accom_id' => 102, 'hbook_accom_num' => 3, 'adults' => 1]];
+    $before = count($W->created);
+    $pages[] = $page([$item('MC-7', ['units' => $two])]);
+    $r = MHA_Cloud_Pull::run();
+    eq(2, $r['created'] ?? 0, 'a two-unit booking becomes two HBook records');
+    $a = $W->created[$before]; $b = $W->created[$before + 1];
+    ok($a['price'] == 4590 && $b['price'] == 0 && $b['accom_id'] === 102 && $b['accom_num'] === 3, 'total on the first unit only; units keep their ids');
+    ok(strpos($b['admin_comment'], 'unit 2 of 2') !== false, 'staff comment says which unit');
+    $mail = [];
+    $pages[] = $page([$item('MC-7', ['units' => [$two[0]], 'version' => 2])]);
+    $r = MHA_Cloud_Pull::run();
+    ok(isset(MHA_Cloud_Pull::failures()['MC-7#1']) && count($mail) === 1 && empty($W->cancelled[1]), 'a unit dropped in Cloud alerts staff and is not cancelled automatically');
+
+    // GDPR erasure in Cloud: a newer version with another name replaces the name in HBook.
+    $before = count($W->created);
+    $pages[] = $page([$item('MC-8')]);
+    MHA_Cloud_Pull::run();
+    $rid = MHA_Cloud_Pull::map_get('MC-8#0')['resa_id'];
+    $pages[] = $page([$item('MC-8', ['version' => 2, 'guest' => ['first_name' => 'Erased guest', 'last_name' => '#8']])]);
+    MHA_Cloud_Pull::run();
+    eq([[$rid, 'Erased guest', '#8']], $W->renamed, 'an erased-guest version replaces the name on the HBook record');
+    ok(count($W->created) === $before + 1, 'renaming creates nothing new');
+    ok(strpos(json_encode(MHA_Cloud_Pull::map_get('MC-8#0')), 'Eva') === false, 'the mapping never stores the guest name');
+    $pages[] = $page([$item('MC-8', ['version' => 3, 'status' => 'cancelled', 'guest' => ['first_name' => 'Erased guest', 'last_name' => '#8']])]);
+    MHA_Cloud_Pull::run();
+    eq(1, count($W->renamed), 'the same name again is not re-applied');
+    $pages[] = $page([$item('MC-1', ['version' => 9, 'status' => 'cancelled', 'guest' => ['first_name' => 'Erased guest', 'last_name' => '#1']])]);
+    MHA_Cloud_Pull::run();
+    eq(2, count($W->renamed), 'erasure also renames an already-cancelled record');
+
+    // Booking left the property: cancelled with an empty name → name blanked, record cancelled; back later → new record.
+    $pages[] = $page([$item('MC-9')]);
+    MHA_Cloud_Pull::run();
+    $rid9 = MHA_Cloud_Pull::map_get('MC-9#0')['resa_id'];
+    $nR = count($W->renamed); $nC = count($W->cancelled); $nN = count($W->created);
+    $pages[] = $page([$item('MC-9', ['version' => 2, 'status' => 'cancelled', 'guest' => ['first_name' => '', 'last_name' => '']])]);
+    $r = MHA_Cloud_Pull::run();
+    ok(($r['cancelled'] ?? 0) === 1 && end($W->cancelled) === $rid9, 'an item with an empty name is accepted and cancels the HBook record');
+    eq([$rid9, '', ''], end($W->renamed), 'the name is blanked in HBook when the booking leaves the property');
+    $pages[] = $page([$item('MC-9', ['version' => 3])]);
+    $r = MHA_Cloud_Pull::run();
+    ok(($r['created'] ?? 0) === 1 && count($W->created) === $nN + 1 && MHA_Cloud_Pull::map_get('MC-9#0')['resa_id'] !== $rid9, 'a booking that comes back is recorded afresh');
+    ok(count($W->renamed) === $nR + 1 && count($W->cancelled) === $nC + 1, 'the old cancelled record is not renamed back or touched again');
+
+    // Cancellation never waits on the rename: HBook refuses the empty name, the dates are still released.
+    $W2 = new class {
+        public $cancelled = []; public $n = 900;
+        public function create(array $p) { return ['id' => $this->n++]; }
+        public function cancel($id) { $this->cancelled[] = $id; return ['id' => $id]; }
+        public function rename($id, $f, $l) { return new WP_Error('bad_request', 'refused ' . $f); }
+    };
+    MHA_Cloud_Pull::$writer = $W2;
+    $pages[] = $page([$item('MC-10')]);
+    MHA_Cloud_Pull::run();
+    $rid10 = MHA_Cloud_Pull::map_get('MC-10#0')['resa_id'];
+    $mail = [];
+    $pages[] = $page([$item('MC-10', ['version' => 2, 'status' => 'cancelled', 'guest' => ['first_name' => '', 'last_name' => '']])]);
+    $r = MHA_Cloud_Pull::run();
+    ok(($r['cancelled'] ?? 0) === 1 && $W2->cancelled === [$rid10], 'a refused rename does not block the cancellation (dates released)');
+    ok(count($mail) === 1 && strpos($mail[0][2], '(bad_request)') !== false && strpos($mail[0][2], 'Eva') === false, 'the refused rename raises one fixed-code alert');
+    eq('cancelled', MHA_Cloud_Pull::map_get('MC-10#0')['status'], 'the mapping records the cancellation');
+    MHA_Cloud_Pull::$writer = $W;
+
+    // Bad items and feed errors.
+    $pages[] = $page([['reference' => 'x y', 'status' => 'confirmed'], $item('MC-4', ['check_out' => '2027-06-30']), $item('MC-5', ['units' => [['hbook_accom_id' => 0]]]), $item('MC-6', ['version' => 0])]);
+    $r = MHA_Cloud_Pull::run();
+    eq(4, $r['failed'] ?? 0, 'malformed items (reference, dates, unit, version) are refused and listed');
+    $pages[] = [401, '{"error":"nope"}'];
+    $r = MHA_Cloud_Pull::run();
+    eq('feed_http_401', $r['error'] ?? null, 'a feed error stops the pull without writing');
+    MHA_Cloud_Pull::$now = 1000000 + 3600;
+    $mail = [];
+    $pages[] = [500, ''];
+    MHA_Cloud_Pull::run();
+    ok(isset(MHA_Cloud_Pull::failures()['feed']) && count($mail) === 1, 'no successful pull for 15 minutes alerts staff');
+    $pages[] = $page([]);
+    MHA_Cloud_Pull::run();
+    ok(!isset(MHA_Cloud_Pull::failures()['feed']), 'a good pull clears the feed alert');
+
+    // Overlapping runs.
+    add_option('mha_cloud_pull_lock', MHA_Cloud_Pull::$now);
+    ok(!empty(MHA_Cloud_Pull::run()['busy']), 'a second concurrent pull does nothing');
+    delete_option('mha_cloud_pull_lock');
+
+    // The real bridge refuses unless cloud_pull is live.
+    update_option('mha_write_mode', ['cloud_pull' => 'dry_run', 'create' => 'live', 'default' => 'live']);
+    ok(is_wp_error(MHA_HBook::create_record_only(['check_in' => '2027-07-01', 'check_out' => '2027-07-02', 'accom_id' => 101, 'accom_num' => 0, 'adults' => 1])), 'create_record_only refuses unless cloud_pull is live, whatever create/default say');
+    ok(is_wp_error(MHA_HBook::cancel_record_only(1)), 'cancel_record_only refuses unless cloud_pull is live');
+    ok(is_wp_error(MHA_HBook::rename_record_only(1, 'A', 'B')), 'rename_record_only refuses unless cloud_pull is live');
+    update_option('mha_write_mode', []);
+    MHA_Cloud_Pull::$writer = MHA_Cloud_Pull::$mailer = MHA_Cloud_Pull::$fetcher = MHA_Cloud_Pull::$now = null;
+})();
+
 echo str_repeat('-', 64) . "\n";
 $total = $GLOBALS['__pass'] + $GLOBALS['__fail'];
 printf("  TOTAL assertions: %d   PASS: %d   FAIL: %d\n", $total, $GLOBALS['__pass'], $GLOBALS['__fail']);
