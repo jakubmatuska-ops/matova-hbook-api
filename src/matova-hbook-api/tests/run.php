@@ -965,6 +965,25 @@ echo "\n[staged rollout — release selection]\n";
     ok(($r['created'] ?? 0) === 1 && count($W->created) === $nN + 1 && MHA_Cloud_Pull::map_get('MC-9#0')['resa_id'] !== $rid9, 'a booking that comes back is recorded afresh');
     ok(count($W->renamed) === $nR + 1 && count($W->cancelled) === $nC + 1, 'the old cancelled record is not renamed back or touched again');
 
+    // Cancellation never waits on the rename: HBook refuses the empty name, the dates are still released.
+    $W2 = new class {
+        public $cancelled = []; public $n = 900;
+        public function create(array $p) { return ['id' => $this->n++]; }
+        public function cancel($id) { $this->cancelled[] = $id; return ['id' => $id]; }
+        public function rename($id, $f, $l) { return new WP_Error('bad_request', 'refused ' . $f); }
+    };
+    MHA_Cloud_Pull::$writer = $W2;
+    $pages[] = $page([$item('MC-10')]);
+    MHA_Cloud_Pull::run();
+    $rid10 = MHA_Cloud_Pull::map_get('MC-10#0')['resa_id'];
+    $mail = [];
+    $pages[] = $page([$item('MC-10', ['version' => 2, 'status' => 'cancelled', 'guest' => ['first_name' => '', 'last_name' => '']])]);
+    $r = MHA_Cloud_Pull::run();
+    ok(($r['cancelled'] ?? 0) === 1 && $W2->cancelled === [$rid10], 'a refused rename does not block the cancellation (dates released)');
+    ok(count($mail) === 1 && strpos($mail[0][2], '(bad_request)') !== false && strpos($mail[0][2], 'Eva') === false, 'the refused rename raises one fixed-code alert');
+    eq('cancelled', MHA_Cloud_Pull::map_get('MC-10#0')['status'], 'the mapping records the cancellation');
+    MHA_Cloud_Pull::$writer = $W;
+
     // Bad items and feed errors.
     $pages[] = $page([['reference' => 'x y', 'status' => 'confirmed'], $item('MC-4', ['check_out' => '2027-06-30']), $item('MC-5', ['units' => [['hbook_accom_id' => 0]]]), $item('MC-6', ['version' => 0])]);
     $r = MHA_Cloud_Pull::run();

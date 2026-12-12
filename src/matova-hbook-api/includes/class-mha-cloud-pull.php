@@ -190,19 +190,27 @@ class MHA_Cloud_Pull {
             $map = null;
         }
 
-        // Name changed in Cloud (GDPR erasure → 'Erased guest #…', or blanked when the booking left the property):
-        // HBook must not keep the old name. The mapping keeps only a hash of the name, never the name itself.
-        if ($map && !empty($map['resa_id']) && ($map['name_hash'] ?? '') !== self::name_hash($v)) {
-            if (!$live) { return 'would'; }
+        // Name changed in Cloud (GDPR erasure → 'Erased guest #…', or '' when the booking left the property):
+        // HBook must not keep the old name. Applied AFTER the status change, so a cancellation never waits on it
+        // (S&P, 12 Dec). The mapping keeps only a hash of the name, never the name itself.
+        $rename = $map && !empty($map['resa_id']) && ($map['name_hash'] ?? '') !== self::name_hash($v);
+        $out = self::apply_status($key, $v, $u, $i, $map, $live);
+        if ($rename && $live) {
             $r = self::writer()->rename((int) $map['resa_id'], $v['first_name'], $v['last_name']);
             if (is_wp_error($r)) {
+                // Keep the old hash so the next version retries; staff alerted with a fixed reason.
+                $m = self::map_get($key);
+                if ($m) { $m['name_hash'] = $map['name_hash'] ?? ''; update_option(self::map_key($key), $m, false); }
                 self::fail($key, 'HBook refused the guest name update on reservation #' . (int) $map['resa_id'] . ' (' . self::code($r) . '). Replace the name in HBook by hand.');
-                return 'failed';
+                return $out === 'skipped' ? 'failed' : $out;
             }
-            $map['name_hash'] = self::name_hash($v);
-            self::clear_failure($key);
+        } elseif ($rename && $out === 'skipped') {
+            return 'would';
         }
+        return $out;
+    }
 
+    private static function apply_status($key, array $v, array $u, $i, $map, $live) {
         if ($v['status'] === 'cancelled') {
             if (!$map || empty($map['resa_id'])) {          // never recorded in HBook: just remember it
                 if ($live) { self::map_put($key, $v, $u, 0, 'cancelled'); }
