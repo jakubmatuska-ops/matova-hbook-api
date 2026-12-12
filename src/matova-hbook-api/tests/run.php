@@ -836,10 +836,10 @@ echo "\n[staged rollout — release selection]\n";
     $pages = []; $calls = [];
     MHA_Cloud_Pull::$fetcher = function ($url, $h) use (&$pages, &$calls) { $calls[] = [$url, $h]; return array_shift($pages) ?: [200, json_encode(['items' => [], 'next_cursor' => '', 'has_more' => false])]; };
     $item = function ($ref, $over = []) {
-        return array_merge(['reference' => $ref, 'status' => 'confirmed', 'check_in' => '2027-07-01', 'check_out' => '2027-07-04',
-            'hbook_accom_id' => 101, 'hbook_accom_num' => null, 'adults' => 2, 'children' => 1, 'updated_at' => '2027-01-01T10:00:00Z',
-            'guest' => ['first_name' => 'Eva', 'last_name' => 'Testova', 'email' => 'eva@example.test', 'phone' => '+420600000009'],
-            'total_minor' => 459000, 'currency' => 'CZK'], $over);
+        return array_merge(['reference' => $ref, 'status' => 'confirmed', 'version' => 1, 'check_in' => '2027-07-01', 'check_out' => '2027-07-04',
+            'units' => [['hbook_accom_id' => 101, 'hbook_accom_num' => null, 'adults' => 2, 'children' => 1]],
+            'guest' => ['first_name' => 'Eva', 'last_name' => 'Testova', 'email' => 'eva@example.test', 'phone' => '+420600000009', 'country' => 'CZ'],
+            'total' => 459000, 'currency' => 'CZK'], $over);
     };
     $page = function (array $items, $cursor = 'c1', $more = false) { return [200, json_encode(['items' => $items, 'next_cursor' => $cursor, 'has_more' => $more])]; };
 
@@ -858,7 +858,7 @@ echo "\n[staged rollout — release selection]\n";
     $r = MHA_Cloud_Pull::run();
     eq(1, $r['would'] ?? 0, 'dry_run reports what it would record');
     ok(count($W->created) === 0 && get_option('mha_cloud_cursor', '') === '', 'dry_run writes nothing and keeps the cursor');
-    ok(strpos($calls[0][1]['Authorization'], 'Bearer ') === 0 && strpos($calls[0][0], 'since=') === false, 'feed call carries the bearer key; first call has no cursor');
+    ok(strpos($calls[0][1]['Authorization'], 'Bearer ') === 0 && strpos($calls[0][0], 'cursor=') === false, 'feed call carries the bearer key; first call has no cursor');
     ok(strpos($calls[0][0], str_repeat('k', 40)) === false, 'the key is never put in the URL');
 
     // live: create once, record-only payload.
@@ -875,29 +875,29 @@ echo "\n[staged rollout — release selection]\n";
     eq(4590.0, (float) $p['price'], 'price is the Cloud total in major units');
     eq(0, $p['accom_num'], 'no unit number from Cloud: HBook bridge picks a free one');
     eq('c1', get_option('mha_cloud_cursor'), 'live: cursor advances');
-    eq(500, MHA_Cloud_Pull::map_get('MC-1')['resa_id'] ?? null, 'mapping stores the HBook reservation id');
+    eq(500, MHA_Cloud_Pull::map_get('MC-1#0')['resa_id'] ?? null, 'mapping stores the HBook reservation id');
     $pages[] = $page([$item('MC-1')], 'c2');
     $r = MHA_Cloud_Pull::run();
     ok(count($W->created) === 1 && ($r['skipped'] ?? 0) === 1, 'the same delivery twice creates one record');
-    ok(strpos(end($calls)[0], 'since=c1') !== false, 'the stored cursor is sent');
+    ok(strpos(end($calls)[0], 'cursor=c1') !== false, 'the stored cursor is sent');
 
     // Changes in Cloud: not applied, staff alerted once.
     $mail = [];
-    $pages[] = $page([$item('MC-1', ['check_out' => '2027-07-05', 'updated_at' => '2027-01-02T10:00:00Z'])]);
+    $pages[] = $page([$item('MC-1', ['check_out' => '2027-07-05', 'version' => 2])]);
     $r = MHA_Cloud_Pull::run();
     ok(($r['failed'] ?? 0) === 1 && count($W->created) === 1, 'a date change is not applied automatically');
     ok(count($mail) === 1 && strpos($mail[0][2], 'by hand') !== false, 'staff get one immediate e-mail for the change');
-    $pages[] = $page([$item('MC-1', ['check_out' => '2027-07-05', 'updated_at' => '2027-01-03T10:00:00Z'])]);
+    $pages[] = $page([$item('MC-1', ['check_out' => '2027-07-05', 'version' => 3])]);
     MHA_Cloud_Pull::run();
     eq(1, count($mail), 'the same unresolved change does not e-mail again');
-    ok(isset(MHA_Cloud_Pull::failures()['MC-1']), 'the change stays listed for staff');
+    ok(isset(MHA_Cloud_Pull::failures()['MC-1#0']), 'the change stays listed for staff');
 
     // Cancellation follows; old versions are ignored.
-    $pages[] = $page([$item('MC-1', ['status' => 'cancelled', 'updated_at' => '2027-01-04T10:00:00Z'])]);
+    $pages[] = $page([$item('MC-1', ['status' => 'cancelled', 'version' => 4])]);
     $r = MHA_Cloud_Pull::run();
     ok(($r['cancelled'] ?? 0) === 1 && $W->cancelled === [500], 'a Cloud cancellation cancels the mapped HBook record');
-    ok(!isset(MHA_Cloud_Pull::failures()['MC-1']), 'resolved items leave the staff list');
-    $pages[] = $page([$item('MC-1', ['updated_at' => '2027-01-01T09:00:00Z'])]);
+    ok(!isset(MHA_Cloud_Pull::failures()['MC-1#0']), 'resolved items leave the staff list');
+    $pages[] = $page([$item('MC-1', ['version' => 1])]);
     MHA_Cloud_Pull::run();
     ok(count($W->created) === 1 && count($W->cancelled) === 1, 'an older version is ignored');
     $pages[] = $page([$item('MC-2', ['status' => 'cancelled'])]);
@@ -910,16 +910,30 @@ echo "\n[staged rollout — release selection]\n";
     $pages[] = $page([$item('MC-3')]);
     $r = MHA_Cloud_Pull::run();
     ok(($r['failed'] ?? 0) === 1 && count($mail) === 1 && strpos($mail[0][1], 'MC-3') !== false, 'an HBook refusal alerts staff at once, naming the booking');
-    ok(MHA_Cloud_Pull::map_get('MC-3') === null, 'a refused booking is not marked as recorded');
+    ok(MHA_Cloud_Pull::map_get('MC-3#0') === null, 'a refused booking is not marked as recorded');
     $W->refuse = null;
     $pages[] = $page([$item('MC-3')]);
     $r = MHA_Cloud_Pull::run();
-    ok(($r['created'] ?? 0) === 1 && !isset(MHA_Cloud_Pull::failures()['MC-3']), 'the next pull records it and clears the alert');
+    ok(($r['created'] ?? 0) === 1 && !isset(MHA_Cloud_Pull::failures()['MC-3#0']), 'the next pull records it and clears the alert');
+
+    // Several units: one HBook record each; whole total on the first; a removed unit alerts.
+    $two = [['hbook_accom_id' => 101, 'adults' => 2], ['hbook_accom_id' => 102, 'hbook_accom_num' => 3, 'adults' => 1]];
+    $before = count($W->created);
+    $pages[] = $page([$item('MC-7', ['units' => $two])]);
+    $r = MHA_Cloud_Pull::run();
+    eq(2, $r['created'] ?? 0, 'a two-unit booking becomes two HBook records');
+    $a = $W->created[$before]; $b = $W->created[$before + 1];
+    ok($a['price'] == 4590 && $b['price'] == 0 && $b['accom_id'] === 102 && $b['accom_num'] === 3, 'total on the first unit only; units keep their ids');
+    ok(strpos($b['admin_comment'], 'unit 2 of 2') !== false, 'staff comment says which unit');
+    $mail = [];
+    $pages[] = $page([$item('MC-7', ['units' => [$two[0]], 'version' => 2])]);
+    $r = MHA_Cloud_Pull::run();
+    ok(isset(MHA_Cloud_Pull::failures()['MC-7#1']) && count($mail) === 1 && empty($W->cancelled[1]), 'a unit dropped in Cloud alerts staff and is not cancelled automatically');
 
     // Bad items and feed errors.
-    $pages[] = $page([['reference' => 'x y', 'status' => 'confirmed'], $item('MC-4', ['check_out' => '2027-06-30']), $item('MC-5', ['hbook_accom_id' => 0])]);
+    $pages[] = $page([['reference' => 'x y', 'status' => 'confirmed'], $item('MC-4', ['check_out' => '2027-06-30']), $item('MC-5', ['units' => [['hbook_accom_id' => 0]]]), $item('MC-6', ['version' => 0])]);
     $r = MHA_Cloud_Pull::run();
-    eq(3, $r['failed'] ?? 0, 'malformed items (reference, dates, unit) are refused and listed');
+    eq(4, $r['failed'] ?? 0, 'malformed items (reference, dates, unit, version) are refused and listed');
     $pages[] = [401, '{"error":"nope"}'];
     $r = MHA_Cloud_Pull::run();
     eq('feed_http_401', $r['error'] ?? null, 'a feed error stops the pull without writing');
@@ -927,7 +941,7 @@ echo "\n[staged rollout — release selection]\n";
     $mail = [];
     $pages[] = [500, ''];
     MHA_Cloud_Pull::run();
-    ok(isset(MHA_Cloud_Pull::failures()['feed']) && count($mail) === 1, 'no successful pull for 30 minutes alerts staff');
+    ok(isset(MHA_Cloud_Pull::failures()['feed']) && count($mail) === 1, 'no successful pull for 15 minutes alerts staff');
     $pages[] = $page([]);
     MHA_Cloud_Pull::run();
     ok(!isset(MHA_Cloud_Pull::failures()['feed']), 'a good pull clears the feed alert');

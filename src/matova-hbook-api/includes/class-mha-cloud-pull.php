@@ -27,7 +27,8 @@ class MHA_Cloud_Pull {
     const OPT_LOCK    = 'mha_cloud_pull_lock';
     const MAP_PREFIX  = 'mha_cloud_ref_';        // + sha1(reference) => [reference, resa_id, updated_at, status, ...]
     const LOCK_TTL    = 300;
-    const STALE_FEED  = 1800;                    // alert when no successful pull for 30 minutes
+    const STALE_FEED  = 900;                     // alert when no successful pull for 15 minutes (Cloud-agreed backstop)
+    const MAX_UNITS   = 20;
     const MAX_PAGES   = 20;
 
     /** Test seams: fetcher(url, headers) → [http_code, body]; writer = object with create(array), cancel(int); mailer(to, subject, body). */
@@ -90,8 +91,7 @@ class MHA_Cloud_Pull {
                 }
                 $sum['pages']++;
                 foreach ($res['items'] as $item) {
-                    $r = self::apply($item);
-                    $sum[$r] = ($sum[$r] ?? 0) + 1;
+                    foreach (self::apply($item) as $r) { $sum[$r] = ($sum[$r] ?? 0) + 1; }
                 }
                 if (self::mode() === 'live' && $res['next_cursor'] !== '') {
                     $cursor = $res['next_cursor'];
@@ -118,7 +118,7 @@ class MHA_Cloud_Pull {
 
     private static function fetch_page($cursor) {
         $url = rtrim((string) MATOVA_CLOUD_FEED_URL, '?&');
-        $url .= (strpos($url, '?') === false ? '?' : '&') . 'limit=100' . ($cursor !== '' ? '&since=' . rawurlencode($cursor) : '');
+        $url .= (strpos($url, '?') === false ? '?' : '&') . 'limit=100' . ($cursor !== '' ? '&cursor=' . rawurlencode($cursor) : '');
         $headers = ['Authorization' => 'Bearer ' . MATOVA_CLOUD_FEED_KEY, 'Accept' => 'application/json'];
         if (self::$fetcher) {
             list($code, $body) = call_user_func(self::$fetcher, $url, $headers);
@@ -140,108 +140,139 @@ class MHA_Cloud_Pull {
 
     /* ------------------------------------------------------------------ one item */
 
-    /** @return string one of created|cancelled|skipped|failed|would */
+    /**
+     * One feed item → one HBook record per unit (key: reference#index).
+     * @return string[] per unit: created|cancelled|skipped|failed|would
+     */
     public static function apply($item) {
         $v = self::validate($item);
         if (is_wp_error($v)) {
             $ref = is_array($item) && isset($item['reference']) && is_scalar($item['reference']) ? (string) $item['reference'] : '(no reference)';
             self::fail($ref, 'invalid feed item: ' . $v->get_error_message());
-            return 'failed';
+            return ['failed'];
         }
-        $map = self::map_get($v['reference']);
+        $out = [];
+        foreach ($v['units'] as $i => $u) { $out[] = self::apply_unit($v, $u, $i); }
+        // A unit that disappeared in a newer version: never removed automatically.
+        for ($i = count($v['units']); $i < self::MAX_UNITS; $i++) {
+            $m = self::map_get(self::unit_key($v['reference'], $i));
+            if (!$m) { break; }
+            if ($m['status'] !== 'cancelled' && !empty($m['resa_id']) && $v['version'] > (int) $m['version']) {
+                self::fail(self::unit_key($v['reference'], $i), 'Unit removed from the booking in Cloud. Cancel HBook reservation #' . (int) $m['resa_id'] . ' by hand if right.');
+                $out[] = 'failed';
+            }
+        }
+        return $out;
+    }
+
+    private static function unit_key($ref, $i) { return $ref . '#' . (int) $i; }
+
+    private static function apply_unit(array $v, array $u, $i) {
+        $key = self::unit_key($v['reference'], $i);
+        $map = self::map_get($key);
+        $live = self::mode() === 'live';
 
         // Stale or repeated delivery: nothing to do.
-        if ($map && strcmp($v['updated_at'], (string) $map['updated_at']) <= 0) { return 'skipped'; }
+        if ($map && $v['version'] <= (int) $map['version']) { return 'skipped'; }
 
         if ($v['status'] === 'cancelled') {
             if (!$map || empty($map['resa_id'])) {          // never recorded in HBook: just remember it
-                if (self::mode() === 'live') { self::map_put($v, 0, 'cancelled'); }
-                self::clear_failure($v['reference']);
+                if ($live) { self::map_put($key, $v, $u, 0, 'cancelled'); }
+                self::clear_failure($key);
                 return 'skipped';
             }
-            if ($map['status'] === 'cancelled') { if (self::mode() === 'live') { self::map_put($v, (int) $map['resa_id'], 'cancelled'); } return 'skipped'; }
-            if (self::mode() === 'dry_run') { return 'would'; }
+            if ($map['status'] === 'cancelled') { if ($live) { self::map_put($key, $v, $u, (int) $map['resa_id'], 'cancelled'); } return 'skipped'; }
+            if (!$live) { return 'would'; }
             $r = self::writer()->cancel((int) $map['resa_id']);
-            if (is_wp_error($r)) { self::fail($v['reference'], 'HBook refused the cancellation of reservation #' . (int) $map['resa_id'] . ': ' . $r->get_error_message()); return 'failed'; }
-            self::map_put($v, (int) $map['resa_id'], 'cancelled');
-            self::clear_failure($v['reference']);
+            if (is_wp_error($r)) { self::fail($key, 'HBook refused the cancellation of reservation #' . (int) $map['resa_id'] . ': ' . $r->get_error_message()); return 'failed'; }
+            self::map_put($key, $v, $u, (int) $map['resa_id'], 'cancelled');
+            self::clear_failure($key);
             return 'cancelled';
         }
 
         // Confirmed.
         if ($map && !empty($map['resa_id'])) {
-            if ($map['check_in'] !== $v['check_in'] || $map['check_out'] !== $v['check_out'] || (int) $map['accom_id'] !== $v['accom_id']) {
-                self::fail($v['reference'], 'Changed in Cloud (dates or unit). Update HBook reservation #' . (int) $map['resa_id'] . ' by hand.');
-                if (self::mode() === 'live') { self::map_put($v, (int) $map['resa_id'], 'confirmed', $map); }
+            if ($map['check_in'] !== $v['check_in'] || $map['check_out'] !== $v['check_out'] || (int) $map['accom_id'] !== $u['accom_id']) {
+                self::fail($key, 'Changed in Cloud (dates or unit). Update HBook reservation #' . (int) $map['resa_id'] . ' by hand.');
+                if ($live) { self::map_put($key, $v, $u, (int) $map['resa_id'], 'confirmed', $map); }
                 return 'failed';
             }
-            if (self::mode() === 'live') { self::map_put($v, (int) $map['resa_id'], 'confirmed'); }
+            if ($live) { self::map_put($key, $v, $u, (int) $map['resa_id'], 'confirmed'); }
             return 'skipped';
         }
-        if (self::mode() === 'dry_run') { return 'would'; }
-        $r = self::writer()->create(self::hbook_payload($v));
+        if (!$live) { return 'would'; }
+        $r = self::writer()->create(self::hbook_payload($v, $u, $i));
         if (is_wp_error($r) || !is_array($r) || empty($r['id'])) {
             $why = is_wp_error($r) ? $r->get_error_message() : 'no reservation id returned';
-            self::fail($v['reference'], 'HBook refused the record: ' . $why);
+            self::fail($key, 'HBook refused the record: ' . $why);
             return 'failed';
         }
-        self::map_put($v, (int) $r['id'], 'confirmed');
-        self::clear_failure($v['reference']);
+        self::map_put($key, $v, $u, (int) $r['id'], 'confirmed');
+        self::clear_failure($key);
         return 'created';
     }
 
-    /** Strict feed item check; returns the normalised item or WP_Error. */
+    /** Strict feed item check (contract accepted by Cloud 12 Dec); returns the normalised item or WP_Error. */
     public static function validate($item) {
         if (!is_array($item)) { return new WP_Error('bad', 'not an object'); }
         $ref = isset($item['reference']) && is_scalar($item['reference']) ? trim((string) $item['reference']) : '';
         if ($ref === '' || strlen($ref) > 64 || !preg_match('/^[A-Za-z0-9._:-]+$/', $ref)) { return new WP_Error('bad', 'reference'); }
         $status = isset($item['status']) ? (string) $item['status'] : '';
         if (!in_array($status, ['confirmed', 'cancelled'], true)) { return new WP_Error('bad', 'status'); }
+        $version = isset($item['version']) && is_numeric($item['version']) ? (int) $item['version'] : 0;
+        if ($version < 1) { return new WP_Error('bad', 'version'); }
         $d = '/^\d{4}-\d{2}-\d{2}$/';
         $ci = isset($item['check_in']) ? (string) $item['check_in'] : '';
         $co = isset($item['check_out']) ? (string) $item['check_out'] : '';
         if (!preg_match($d, $ci) || !preg_match($d, $co) || strcmp($co, $ci) <= 0) { return new WP_Error('bad', 'dates'); }
-        $accom = isset($item['hbook_accom_id']) ? (int) $item['hbook_accom_id'] : 0;
-        if ($accom < 1) { return new WP_Error('bad', 'hbook_accom_id'); }
-        $num = isset($item['hbook_accom_num']) && $item['hbook_accom_num'] !== null ? (int) $item['hbook_accom_num'] : 0;
-        $updated = isset($item['updated_at']) && is_scalar($item['updated_at']) ? (string) $item['updated_at'] : '';
-        if ($updated === '') { return new WP_Error('bad', 'updated_at'); }
+        $units = [];
+        $raw = isset($item['units']) && is_array($item['units']) ? array_values($item['units']) : [];
+        if (!$raw || count($raw) > self::MAX_UNITS) { return new WP_Error('bad', 'units'); }
+        foreach ($raw as $x) {
+            $accom = is_array($x) && isset($x['hbook_accom_id']) ? (int) $x['hbook_accom_id'] : 0;
+            if ($accom < 1) { return new WP_Error('bad', 'hbook_accom_id'); }
+            $units[] = [
+                'accom_id'  => $accom,
+                'accom_num' => isset($x['hbook_accom_num']) && $x['hbook_accom_num'] !== null ? max(0, (int) $x['hbook_accom_num']) : 0,
+                'adults'    => isset($x['adults']) ? max(1, (int) $x['adults']) : 1,
+                'children'  => isset($x['children']) ? max(0, (int) $x['children']) : 0,
+            ];
+        }
         $g = isset($item['guest']) && is_array($item['guest']) ? $item['guest'] : [];
-        $adults = isset($item['adults']) ? max(1, (int) $item['adults']) : (isset($item['guests']) ? max(1, (int) $item['guests']) : 1);
+        $total = isset($item['total']) && is_numeric($item['total']) ? (int) $item['total'] : 0;
         return [
             'reference'  => $ref,
             'status'     => $status,
+            'version'    => $version,
             'check_in'   => $ci,
             'check_out'  => $co,
-            'accom_id'   => $accom,
-            'accom_num'  => $num,
-            'adults'     => $adults,
-            'children'   => isset($item['children']) ? max(0, (int) $item['children']) : 0,
-            'updated_at' => $updated,
+            'units'      => $units,
             'first_name' => isset($g['first_name']) ? sanitize_text_field((string) $g['first_name']) : '',
             'last_name'  => isset($g['last_name']) ? sanitize_text_field((string) $g['last_name']) : '',
             'email'      => isset($g['email']) ? sanitize_text_field((string) $g['email']) : '',
             'phone'      => isset($g['phone']) ? sanitize_text_field((string) $g['phone']) : '',
-            'total'      => isset($item['total_minor']) ? (int) $item['total_minor'] : (isset($item['total']) ? (int) round(((float) $item['total']) * 100) : 0),
+            'total'      => $total, // integer minor units
             'currency'   => isset($item['currency']) ? strtoupper(substr(sanitize_text_field((string) $item['currency']), 0, 3)) : 'CZK',
         ];
     }
 
-    /** The HBook record for a confirmed Cloud booking: confirmed, nothing paid, no e-mail/phone on the customer. */
-    public static function hbook_payload(array $v) {
+    /** The HBook record for one unit of a confirmed Cloud booking: confirmed, nothing paid, no e-mail/phone on the customer. */
+    public static function hbook_payload(array $v, array $u, $i = 0) {
+        $n = count($v['units']);
         $total = $v['total'] / 100;
-        $comment = 'MATOVA Cloud booking ' . $v['reference'] . ' (paid and confirmed in MATOVA Cloud; HBook record only).'
+        $comment = 'MATOVA Cloud booking ' . $v['reference'] . ($n > 1 ? ' (unit ' . ((int) $i + 1) . ' of ' . $n . ')' : '')
+            . ' (paid and confirmed in MATOVA Cloud; HBook record only).'
             . "\n" . 'Guest e-mail: ' . ($v['email'] !== '' ? $v['email'] : '-') . "\n" . 'Guest phone: ' . ($v['phone'] !== '' ? $v['phone'] : '-')
-            . "\n" . 'Total in Cloud: ' . number_format($total, 2, '.', '') . ' ' . $v['currency'];
+            . "\n" . 'Total in Cloud (whole booking): ' . number_format($total, 2, '.', '') . ' ' . $v['currency'];
         return [
             'check_in'      => $v['check_in'],
             'check_out'     => $v['check_out'],
-            'accom_id'      => $v['accom_id'],
-            'accom_num'     => $v['accom_num'],
-            'adults'        => $v['adults'],
-            'children'      => $v['children'],
+            'accom_id'      => $u['accom_id'],
+            'accom_num'     => $u['accom_num'],
+            'adults'        => $u['adults'],
+            'children'      => $u['children'],
             'status'        => 'confirmed',
-            'price'         => $total,
+            'price'         => (int) $i === 0 ? $total : 0, // the whole total on the first unit, so HBook's sums stay right
             'currency'      => $v['currency'],
             'origin'        => 'matova-cloud',
             'admin_comment' => $comment,
@@ -260,23 +291,27 @@ class MHA_Cloud_Pull {
 
     /* ------------------------------------------------------------------ mapping */
 
-    private static function map_key($ref) { return self::MAP_PREFIX . sha1($ref); }
+    private static function map_key($key) { return self::MAP_PREFIX . sha1($key); }
 
-    public static function map_get($ref) {
-        $m = get_option(self::map_key($ref), null);
-        return is_array($m) && ($m['reference'] ?? '') === $ref ? $m : null;
+    /** $key = reference#unit_index */
+    public static function map_get($key) {
+        $m = get_option(self::map_key($key), null);
+        return is_array($m) && ($m['key'] ?? '') === $key ? $m : null;
     }
 
-    private static function map_put(array $v, $resa_id, $status, $keep_dates_from = null) {
-        $src = $keep_dates_from ?: $v; // a hand-fix pending: remember what HBook holds, not the new dates
-        update_option(self::map_key($v['reference']), [
-            'reference'  => $v['reference'],
-            'resa_id'    => (int) $resa_id,
-            'status'     => $status,
-            'updated_at' => $v['updated_at'],
-            'check_in'   => $src['check_in'],
-            'check_out'  => $src['check_out'],
-            'accom_id'   => (int) $src['accom_id'],
+    private static function map_put($key, array $v, array $u, $resa_id, $status, $keep_dates_from = null) {
+        // A hand-fix pending: remember what HBook holds, not the new dates.
+        $ci = $keep_dates_from ? $keep_dates_from['check_in'] : $v['check_in'];
+        $co = $keep_dates_from ? $keep_dates_from['check_out'] : $v['check_out'];
+        $ac = $keep_dates_from ? (int) $keep_dates_from['accom_id'] : $u['accom_id'];
+        update_option(self::map_key($key), [
+            'key'       => $key,
+            'resa_id'   => (int) $resa_id,
+            'status'    => $status,
+            'version'   => $v['version'],
+            'check_in'  => $ci,
+            'check_out' => $co,
+            'accom_id'  => $ac,
         ], false);
     }
 
@@ -306,7 +341,7 @@ class MHA_Cloud_Pull {
     private static function check_stale() {
         $last = (int) get_option(self::OPT_LAST_OK, 0);
         if ($last && (self::now() - $last) > self::STALE_FEED) {
-            self::fail('feed', 'No successful pull from MATOVA Cloud for over 30 minutes. New Cloud bookings may be missing from HBook.');
+            self::fail('feed', 'No successful pull from MATOVA Cloud for over 15 minutes. New Cloud bookings may be missing from HBook.');
         } else {
             self::clear_failure('feed');
         }

@@ -80,5 +80,5 @@ Stub WP (`$wpdb`, `add_action/apply_filters`, `WP_REST_Request/Response`, `WP_Er
   - The unit number is picked free inside the inventory lock; a taken unit gives 409.
 - **Mapping and changes:**
   - Idempotent per Cloud reference, in the plugin's own options; never from request input.
-  - Newer `updated_at` only. Cancellations cancel the mapped record. Date or unit changes are not applied: staff are alerted to fix them by hand.
-- **Alerts:** every refusal e-mails the resort's HBook address (else the WP admin e-mail) at once, once per reason, and shows a wp-admin notice. A feed silent for 30 minutes alerts too.
+  - Newer `version` only (monotonic per reference; cursor is opaque). One HBook record per unit (`reference#index`); the whole total sits on the first unit; a unit dropped in Cloud alerts staff. Cancellations cancel the mapped record. Date or unit changes are not applied: staff are alerted to fix them by hand.
+- **Alerts:** every refusal e-mails the resort's HBook address (else the WP admin e-mail) at once, once per reason, and shows a wp-admin notice. A feed silent for 15 minutes alerts too.
