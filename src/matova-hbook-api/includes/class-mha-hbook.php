@@ -844,6 +844,19 @@ class MHA_HBook {
         });
     }
 
+    /**
+     * 2.6.0 (CLD-572): replace the guest name on a reservation MHA_Cloud_Pull recorded (e.g. Cloud erased the
+     * guest under GDPR and now sends 'Erased guest #…'). Name fields only; the record-only customer is per booking.
+     */
+    public static function rename_record_only($id, $first_name, $last_name) {
+        if (MHA_Cloud_Pull::mode() !== 'live') { return self::write_disabled('cloud_pull is not live.'); }
+        global $wpdb;
+        $resa = self::t('resa');
+        $cid = (int) $wpdb->get_var($wpdb->prepare("SELECT customer_id FROM {$resa} WHERE id = %d", (int) $id));
+        if ($cid < 1) { return new WP_Error('not_found', 'Reservation has no customer.', ['status' => 404]); }
+        return self::update_guest($cid, ['first_name' => (string) $first_name, 'last_name' => (string) $last_name], 'cloud_pull');
+    }
+
     /** 2.6.0 (CLD-572): cancel a reservation that MHA_Cloud_Pull itself recorded. */
     public static function cancel_record_only($id) {
         if (MHA_Cloud_Pull::mode() !== 'live') { return self::write_disabled('cloud_pull is not live.'); }
@@ -1463,9 +1476,9 @@ class MHA_HBook {
     }
 
     /** Update guest fields on hb_customers.info via native update_customer*. */
-    public static function update_guest($customer_id, array $fields) {
+    public static function update_guest($customer_id, array $fields, $gate_kind = 'guest') {
         $would = ['action' => 'update_guest', 'customer_id' => (int) $customer_id, 'fields' => $fields];
-        $g = self::gate('guest', $would);
+        $g = self::gate($gate_kind === 'cloud_pull' ? 'cloud_pull' : 'guest', $would);
         if ($g !== null) { return $g; }
 
         $hb = self::hb();

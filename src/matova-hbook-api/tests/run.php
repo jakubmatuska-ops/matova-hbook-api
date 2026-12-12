@@ -827,6 +827,8 @@ echo "\n[staged rollout — release selection]\n";
         public $created = []; public $cancelled = []; public $refuse = null; public $next = 500;
         public function create(array $p) { if ($this->refuse) { return new WP_Error('conflict', $this->refuse, ['status' => 409]); } $this->created[] = $p; return ['id' => $this->next++]; }
         public function cancel($id) { $this->cancelled[] = $id; return ['id' => $id, 'status' => 'cancelled']; }
+        public $renamed = [];
+        public function rename($id, $f, $l) { $this->renamed[] = [$id, $f, $l]; return ['mode' => 'live']; }
     };
     $mail = [];
     MHA_Cloud_Pull::$writer = $W;
@@ -932,6 +934,23 @@ echo "\n[staged rollout — release selection]\n";
     $r = MHA_Cloud_Pull::run();
     ok(isset(MHA_Cloud_Pull::failures()['MC-7#1']) && count($mail) === 1 && empty($W->cancelled[1]), 'a unit dropped in Cloud alerts staff and is not cancelled automatically');
 
+    // GDPR erasure in Cloud: a newer version with another name replaces the name in HBook.
+    $before = count($W->created);
+    $pages[] = $page([$item('MC-8')]);
+    MHA_Cloud_Pull::run();
+    $rid = MHA_Cloud_Pull::map_get('MC-8#0')['resa_id'];
+    $pages[] = $page([$item('MC-8', ['version' => 2, 'guest' => ['first_name' => 'Erased guest', 'last_name' => '#8']])]);
+    MHA_Cloud_Pull::run();
+    eq([[$rid, 'Erased guest', '#8']], $W->renamed, 'an erased-guest version replaces the name on the HBook record');
+    ok(count($W->created) === $before + 1, 'renaming creates nothing new');
+    ok(strpos(json_encode(MHA_Cloud_Pull::map_get('MC-8#0')), 'Eva') === false, 'the mapping never stores the guest name');
+    $pages[] = $page([$item('MC-8', ['version' => 3, 'status' => 'cancelled', 'guest' => ['first_name' => 'Erased guest', 'last_name' => '#8']])]);
+    MHA_Cloud_Pull::run();
+    eq(1, count($W->renamed), 'the same name again is not re-applied');
+    $pages[] = $page([$item('MC-1', ['version' => 9, 'status' => 'cancelled', 'guest' => ['first_name' => 'Erased guest', 'last_name' => '#1']])]);
+    MHA_Cloud_Pull::run();
+    eq(2, count($W->renamed), 'erasure also renames an already-cancelled record');
+
     // Bad items and feed errors.
     $pages[] = $page([['reference' => 'x y', 'status' => 'confirmed'], $item('MC-4', ['check_out' => '2027-06-30']), $item('MC-5', ['units' => [['hbook_accom_id' => 0]]]), $item('MC-6', ['version' => 0])]);
     $r = MHA_Cloud_Pull::run();
@@ -957,6 +976,7 @@ echo "\n[staged rollout — release selection]\n";
     update_option('mha_write_mode', ['cloud_pull' => 'dry_run', 'create' => 'live', 'default' => 'live']);
     ok(is_wp_error(MHA_HBook::create_record_only(['check_in' => '2027-07-01', 'check_out' => '2027-07-02', 'accom_id' => 101, 'accom_num' => 0, 'adults' => 1])), 'create_record_only refuses unless cloud_pull is live, whatever create/default say');
     ok(is_wp_error(MHA_HBook::cancel_record_only(1)), 'cancel_record_only refuses unless cloud_pull is live');
+    ok(is_wp_error(MHA_HBook::rename_record_only(1, 'A', 'B')), 'rename_record_only refuses unless cloud_pull is live');
     update_option('mha_write_mode', []);
     MHA_Cloud_Pull::$writer = MHA_Cloud_Pull::$mailer = MHA_Cloud_Pull::$fetcher = MHA_Cloud_Pull::$now = null;
 })();

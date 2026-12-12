@@ -172,6 +172,8 @@ class MHA_Cloud_Pull {
         return preg_match('/^[a-z0-9_]{1,40}$/', $c) ? $c : 'error';
     }
 
+    private static function name_hash(array $v) { return sha1($v['first_name'] . "\x1f" . $v['last_name']); }
+
     private static function unit_key($ref, $i) { return $ref . '#' . (int) $i; }
 
     private static function apply_unit(array $v, array $u, $i) {
@@ -181,6 +183,19 @@ class MHA_Cloud_Pull {
 
         // Stale or repeated delivery: nothing to do.
         if ($map && $v['version'] <= (int) $map['version']) { return 'skipped'; }
+
+        // Name changed in Cloud (e.g. GDPR erasure → 'Erased guest #…'): HBook must not keep the old name.
+        // The mapping keeps only a hash of the name, never the name itself.
+        if ($map && !empty($map['resa_id']) && ($map['name_hash'] ?? '') !== self::name_hash($v)) {
+            if (!$live) { return 'would'; }
+            $r = self::writer()->rename((int) $map['resa_id'], $v['first_name'], $v['last_name']);
+            if (is_wp_error($r)) {
+                self::fail($key, 'HBook refused the guest name update on reservation #' . (int) $map['resa_id'] . ' (' . self::code($r) . '). Replace the name in HBook by hand.');
+                return 'failed';
+            }
+            $map['name_hash'] = self::name_hash($v);
+            self::clear_failure($key);
+        }
 
         if ($v['status'] === 'cancelled') {
             if (!$map || empty($map['resa_id'])) {          // never recorded in HBook: just remember it
@@ -289,6 +304,7 @@ class MHA_Cloud_Pull {
         return new class {
             public function create(array $p) { return MHA_HBook::create_record_only($p); }
             public function cancel($id) { return MHA_HBook::cancel_record_only((int) $id); }
+            public function rename($id, $first, $last) { return MHA_HBook::rename_record_only((int) $id, $first, $last); }
         };
     }
 
@@ -315,6 +331,7 @@ class MHA_Cloud_Pull {
             'check_in'  => $ci,
             'check_out' => $co,
             'accom_id'  => $ac,
+            'name_hash' => self::name_hash($v),
         ], false);
     }
 
