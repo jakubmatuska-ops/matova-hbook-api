@@ -84,18 +84,25 @@ class MHA_Reservations_Controller extends MHA_Controller {
 
     /**
      * Parse the `include` query param (CHANGE 2 PII gating). Comma-separated;
-     * recognised tokens: `guest` (customer PII + special_requests) and
-     * `payments` (full payments_logs array). Default: neither.
+     * recognised tokens: `guest` (customer PII + special_requests),
+     * `guest_name` (customer first_name/last_name only; 2.4.1) and
+     * `payments` (full payments_logs array). Default: none.
      */
     private function parse_include(WP_REST_Request $req) {
         $raw = $req->get_param('include');
-        $set = ['guest' => false, 'payments' => false, 'list' => []];
+        $set = ['guest' => false, 'guest_name' => false, 'payments' => false, 'list' => []];
         if (!is_string($raw) || $raw === '') { return $set; }
         foreach (explode(',', $raw) as $tok) {
             $tok = trim(strtolower($tok));
             if ($tok === 'guest')    { $set['guest'] = true;    $set['list'][] = 'guest'; }
+            if ($tok === 'guest_name') { $set['guest_name'] = true; $set['list'][] = 'guest_name'; }
             if ($tok === 'payments') { $set['payments'] = true; $set['list'][] = 'payments'; }
         }
+        // Audit trail: which customer fields this response carries (guest wins).
+        $set['pii'] = $set['guest'] || $set['guest_name'];
+        $set['pii_fields'] = $set['guest']
+            ? ['first_name', 'last_name', 'email', 'phone', 'special_requests']
+            : ($set['guest_name'] ? ['first_name', 'last_name'] : []);
         return $set;
     }
 
@@ -117,7 +124,7 @@ class MHA_Reservations_Controller extends MHA_Controller {
 
             $inc = $this->parse_include($req);
             $rows = MHA_HBook::reservations_in_window($from, $to, $status, $updated_since, $limit, $offset);
-            foreach ($rows as &$r) { $r = MHA_HBook::enrich_reservation($r, $inc['guest'], $inc['payments']); }
+            foreach ($rows as &$r) { $r = MHA_HBook::enrich_reservation($r, $inc['guest'], $inc['payments'], $inc['guest_name']); }
             unset($r);
 
             $data = [
@@ -129,7 +136,8 @@ class MHA_Reservations_Controller extends MHA_Controller {
             // Record PII inclusion in the response meta (privacy audit trail).
             return MHA_Response::ok($data, $this->resort_id(), 200, [
                 'include'      => $inc['list'],
-                'pii_included' => $inc['guest'],
+                'pii_included' => $inc['pii'],
+                'pii_fields'   => $inc['pii_fields'],
             ]);
         });
     }
@@ -152,10 +160,11 @@ class MHA_Reservations_Controller extends MHA_Controller {
                 return new WP_Error('not_found', 'Reservation not found.', ['status' => 404]);
             }
             $inc = $this->parse_include($req);
-            $resa = MHA_HBook::enrich_reservation($resa, $inc['guest'], $inc['payments']);
+            $resa = MHA_HBook::enrich_reservation($resa, $inc['guest'], $inc['payments'], $inc['guest_name']);
             return MHA_Response::ok($resa, $this->resort_id(), 200, [
                 'include'      => $inc['list'],
-                'pii_included' => $inc['guest'],
+                'pii_included' => $inc['pii'],
+                'pii_fields'   => $inc['pii_fields'],
             ]);
         });
     }

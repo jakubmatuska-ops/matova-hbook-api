@@ -531,6 +531,24 @@ $sp = envelope($resController->show(req('GET', ['id' => 1, 'include' => 'payment
 ok(isset($sp['data']['payments']) && is_array($sp['data']['payments']) && (float) $sp['data']['payments'][0]['amount'] === 2000.0, '/reservations/{id} include=payments adds payments_logs array');
 ok((float) $sp['data']['amount_paid'] === 2000.0, 'amount_paid = payments_logs sum (r1 = 2000), not flat paid');
 
+// include=guest_name (2.4.1): name only — never email, phone or special_requests.
+$gn = envelope($resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'guest_name'])));
+$gn3 = null; foreach ($gn['data']['reservations'] as $r) { if ($r['id'] === 3) { $gn3 = $r; } }
+ok($gn3 && isset($gn3['customer']) && $gn3['customer']['first_name'] === 'Eva' && array_key_exists('last_name', $gn3['customer']), 'include=guest_name adds first_name/last_name');
+ok($gn3 && !array_key_exists('email', $gn3['customer']) && !array_key_exists('phone', $gn3['customer']), 'include=guest_name never carries email or phone');
+ok($gn3 && !array_key_exists('special_requests', $gn3), 'include=guest_name never carries special_requests');
+eq(true, $gn['meta']['pii_included'], 'meta records pii_included=true with include=guest_name');
+eq(['first_name', 'last_name'], $gn['meta']['pii_fields'], 'meta pii_fields lists only the name fields');
+eq(['guest_name'], $gn['meta']['include'], 'meta include list records guest_name');
+eq([], $def['meta']['pii_fields'], 'meta pii_fields empty by default');
+// Both tokens: the full guest shape wins.
+$gb = envelope($resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'guest_name,guest'])));
+$gb3 = null; foreach ($gb['data']['reservations'] as $r) { if ($r['id'] === 3) { $gb3 = $r; } }
+ok($gb3 && $gb3['customer']['email'] === 'eva.dvorak@example.test' && array_key_exists('special_requests', $gb3), 'guest + guest_name: full guest shape wins');
+eq(['first_name', 'last_name', 'email', 'phone', 'special_requests'], $gb['meta']['pii_fields'], 'meta pii_fields lists all fields when guest is included');
+$sgn = envelope($resController->show(req('GET', ['id' => 1, 'include' => 'GUEST_NAME'])));
+ok(isset($sgn['data']['customer']) && !array_key_exists('email', $sgn['data']['customer']) && !array_key_exists('special_requests', $sgn['data']), '/reservations/{id} include=guest_name (case-insensitive) is name-only');
+
 /* ============================================================ UPDATE SIGNING */
 area('update-signing');
 {
