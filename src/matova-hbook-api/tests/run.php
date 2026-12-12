@@ -550,9 +550,13 @@ eq(['first_name', 'last_name', 'email', 'phone', 'special_requests'], $gb['meta'
 ok($d3 && !array_key_exists('additional_info', $d3) && !array_key_exists('admin_comment', $d3), 'default row carries neither additional_info nor admin_comment');
 ok($gn3 && !array_key_exists('additional_info', $gn3) && !array_key_exists('admin_comment', $gn3), 'guest_name row carries neither additional_info nor admin_comment');
 ok($g3 && !array_key_exists('additional_info', $g3) && !array_key_exists('admin_comment', $g3), 'guest row carries neither (special_requests is the parsed form)');
+$GLOBALS['wpdb']->query("UPDATE wp_hb_resa SET additional_info = '{\"speciln_poadavky\":\"late arrival\"}', admin_comment = 'staff note' WHERE id = 3");
 $nt = envelope($resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'notes'])));
 $nt3 = null; foreach ($nt['data']['reservations'] as $r) { if ($r['id'] === 3) { $nt3 = $r; } }
-ok($nt3 && array_key_exists('additional_info', $nt3) && array_key_exists('admin_comment', $nt3), 'include=notes adds additional_info and admin_comment');
+ok($nt3 && $nt3['admin_comment'] === 'staff note' && strpos((string) $nt3['additional_info'], 'late arrival') !== false, 'include=notes returns the stored additional_info and admin_comment');
+$dn = envelope($resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08'])));
+$dnOk = true; foreach ($dn['data']['reservations'] as $r) { if (array_key_exists('additional_info', $r) || array_key_exists('admin_comment', $r)) { $dnOk = false; } }
+ok($dnOk, 'with notes stored, the default list still carries neither field');
 ok($nt3 && !isset($nt3['customer']), 'include=notes alone adds no customer object');
 eq(true, $nt['meta']['pii_included'], 'meta records pii_included=true with include=notes');
 eq(['additional_info', 'admin_comment'], $nt['meta']['pii_fields'], 'meta pii_fields lists the note fields');
@@ -561,6 +565,18 @@ ok(!array_key_exists('additional_info', $shn['data']) && !array_key_exists('admi
 $sr = envelope($resController->search(req('GET', ['q' => '1'])));
 $srOk = true; foreach ($sr['data']['reservations'] as $r) { if (array_key_exists('additional_info', $r) || array_key_exists('admin_comment', $r)) { $srOk = false; } }
 ok(count($sr['data']['reservations']) > 0 && $srOk, '/reservations/search default carries neither note field');
+eq(false, $sr['meta']['pii_included'], '/reservations/search meta records pii_included=false by default');
+$srn = envelope($resController->search(req('GET', ['q' => 'AB0003', 'include' => 'notes'])));
+ok(count($srn['data']['reservations']) === 1 && $srn['data']['reservations'][0]['admin_comment'] === 'staff note' && $srn['meta']['pii_included'] === true, '/reservations/search include=notes returns notes and records it in meta');
+// /events: reservation.created never carries guest form data, notes or contact (new and pre-2.4.2 rows).
+$preE = MHA_Store::last_event_id();
+do_action('hb_create_reservation', ['check_in' => '2026-09-01', 'check_out' => '2026-09-03', 'accom_id' => 101, 'status' => 'new', 'additional_info' => '{"x":"secret"}', 'admin_comment' => 'note', 'email' => 'a@example.test', 'first_name' => 'X']);
+MHA_Store::outbox_emit('reservation.created', 'srdicko', 'reservation', null, ['check_in' => '2026-09-05', 'admin_comment' => 'old row note', 'additional_info' => '{}', 'phone' => '1']);
+$ev = envelope($metaController->events(req('GET', ['since' => $preE, 'limit' => 10])));
+$evOk = count($ev['data']['events']) === 2;
+foreach ($ev['data']['events'] as $e) { foreach (['additional_info', 'admin_comment', 'email', 'phone', 'first_name'] as $k) { if (is_array($e['payload']) && array_key_exists($k, $e['payload'])) { $evOk = false; } } }
+ok($evOk, '/events reservation.created payloads carry no notes, form data or contact (new and old rows)');
+ok($ev['data']['events'][0]['payload']['check_in'] === '2026-09-01', '/events keeps the booking facts');
 $dy = envelope($opsController->day(req('GET', ['date' => '2026-07-04'])));
 $dyRows = array_merge($dy['data']['arrivals'], $dy['data']['departures'], $dy['data']['in_house']);
 $dyOk = true; foreach ($dyRows as $r) { if (array_key_exists('additional_info', $r) || array_key_exists('admin_comment', $r)) { $dyOk = false; } }

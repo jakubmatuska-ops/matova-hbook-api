@@ -151,10 +151,15 @@ class MHA_Reservations_Controller extends MHA_Controller {
             if (is_wp_error($q)) { return $q; }
             list($limit, ) = MHA_Request::pagination($req);
             $rows = MHA_HBook::search($q, $limit);
-            $notes = $this->parse_include($req)['notes'];
-            foreach ($rows as &$r) { $r = MHA_HBook::redact_notes($r, $notes); }
+            $inc = $this->parse_include($req);
+            foreach ($rows as &$r) { $r = MHA_HBook::redact_notes($r, $inc['notes']); }
             unset($r);
-            return ['reservations' => $rows, 'count' => count($rows), 'q' => $q];
+            $notes_fields = $inc['notes'] ? ['additional_info', 'admin_comment'] : [];
+            return MHA_Response::ok(['reservations' => $rows, 'count' => count($rows), 'q' => $q], $this->resort_id(), 200, [
+                'include'      => $inc['notes'] ? ['notes'] : [],
+                'pii_included' => $inc['notes'],
+                'pii_fields'   => $notes_fields,
+            ]);
         });
     }
 

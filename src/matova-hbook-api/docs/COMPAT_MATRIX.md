@@ -95,7 +95,8 @@ clearly-named metrics plus the existing `occupied` list (kept for back-compat):
   for clients that need a name but never contact details. The raw guest form
   JSON `additional_info` and the staff notes `admin_comment` appear only with
   `?include=notes` (2.4.2; before that every row carried them); `/day/{date}`
-  never carries them. The full
+  never carries them, and `/events` `reservation.created` payloads keep only
+  booking facts (dates, unit, status, price, ids). The full
   `payments_logs` array only with `?include=payments`. The default response carries
   `customer_id` only. `read` scope is sufficient (no higher scope required); the
   omission-by-default is the privacy default. The response `meta` records
