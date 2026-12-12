@@ -871,7 +871,8 @@ echo "\n[staged rollout — release selection]\n";
     eq('matova-cloud', $p['origin'], 'record carries origin matova-cloud');
     eq(['first_name' => 'Eva', 'last_name' => 'Testova'], $p['customer'], 'HBook customer gets the name only (no e-mail, so HBook can never e-mail the guest)');
     ok(!isset($p['payment']) && !isset($p['paid']) && !isset($p['amount_to_pay']), 'no payment is recorded in HBook');
-    ok(strpos($p['admin_comment'], 'MC-1') !== false && strpos($p['admin_comment'], 'eva@example.test') !== false, 'staff comment carries the reference and contact');
+    ok(strpos($p['admin_comment'], 'MC-1') !== false && strpos($p['admin_comment'], 'Kontakt v MATOVA Cloud') !== false, 'staff comment carries the reference and points to Cloud for contact');
+    ok(strpos(json_encode($p), 'eva@example.test') === false && strpos(json_encode($p), '600000009') === false, 'no guest e-mail or phone anywhere in the HBook record');
     eq(4590.0, (float) $p['price'], 'price is the Cloud total in major units');
     eq(0, $p['accom_num'], 'no unit number from Cloud: HBook bridge picks a free one');
     eq('c1', get_option('mha_cloud_cursor'), 'live: cursor advances');
@@ -906,10 +907,11 @@ echo "\n[staged rollout — release selection]\n";
 
     // HBook refusal: Cloud booking unaffected, staff alerted, retried next pull.
     $mail = [];
-    $W->refuse = 'Unit 101/1 is already taken in HBook for these dates.';
+    $W->refuse = 'Upstream text with eva@example.test that must not reach an alert';
     $pages[] = $page([$item('MC-3')]);
     $r = MHA_Cloud_Pull::run();
     ok(($r['failed'] ?? 0) === 1 && count($mail) === 1 && strpos($mail[0][1], 'MC-3') !== false, 'an HBook refusal alerts staff at once, naming the booking');
+    ok(strpos($mail[0][2], 'eva@example.test') === false && strpos($mail[0][2], '(conflict)') !== false, 'alert reasons are fixed strings: error code only, never upstream text');
     ok(MHA_Cloud_Pull::map_get('MC-3#0') === null, 'a refused booking is not marked as recorded');
     $W->refuse = null;
     $pages[] = $page([$item('MC-3')]);

@@ -76,7 +76,9 @@ Stub WP (`$wpdb`, `add_action/apply_filters`, `WP_REST_Request/Response`, `WP_Er
   - `mha_write_mode['cloud_pull']` is explicitly `dry_run` or `live` (the `default` mode never applies).
 - **Record-only:**
   - status confirmed, origin `matova-cloud`, no payment;
-  - the HBook customer gets the name only (no e-mail or phone), so HBook can never e-mail the guest. Contact goes into the staff comment.
+  - the HBook customer gets the name only, so HBook can never e-mail the guest. E-mail and phone are never read or stored in HBook; the comment says "Kontakt v MATOVA Cloud" (S&P MED).
+  - Alert reasons are fixed strings with an error code, never upstream text.
+  - WP-Cron runs only on site visits: off-season, drive `wp-cron.php` from a real hosting cron every 5 minutes so the 15-minute silence alert fires on time.
   - The unit number is picked free inside the inventory lock; a taken unit gives 409.
 - **Mapping and changes:**
   - Idempotent per Cloud reference, in the plugin's own options; never from request input.

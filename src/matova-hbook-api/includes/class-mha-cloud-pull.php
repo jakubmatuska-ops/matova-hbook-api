@@ -9,8 +9,8 @@
  *   - wp-config defines MATOVA_CLOUD_FEED_URL (https) and MATOVA_CLOUD_FEED_KEY (per-property read key);
  *   - option mha_write_mode['cloud_pull'] is explicitly 'dry_run' or 'live' (the 'default' mode never applies).
  *
- * Record-only means: status confirmed, nothing paid in HBook, and the guest's e-mail and phone are NOT stored on the
- * HBook customer (only in the staff comment). HBook's own and scheduled e-mails can then never reach the guest, so
+ * Record-only means: status confirmed, nothing paid in HBook, and the guest's e-mail and phone are never read from the
+ * feed nor stored anywhere in HBook (S&P MED, 12 Dec: contact stays in Cloud; the comment says "Kontakt v MATOVA Cloud"). HBook's own and scheduled e-mails can then never reach the guest, so
  * there is no second confirmation. Each Cloud reference maps to exactly one HBook reservation (own option per
  * reference). The mapping is written only by this module, never from request input, so no caller can make a
  * reservation look like Cloud's. Changes of dates or units are not applied automatically: staff are alerted.
@@ -148,7 +148,8 @@ class MHA_Cloud_Pull {
         $v = self::validate($item);
         if (is_wp_error($v)) {
             $ref = is_array($item) && isset($item['reference']) && is_scalar($item['reference']) ? (string) $item['reference'] : '(no reference)';
-            self::fail($ref, 'invalid feed item: ' . $v->get_error_message());
+            if (!preg_match('/^[A-Za-z0-9._:-]{1,64}$/', $ref)) { $ref = '(invalid reference)'; }
+            self::fail($ref, 'Invalid feed item (' . $v->get_error_message() . ').');
             return ['failed'];
         }
         $out = [];
@@ -163,6 +164,12 @@ class MHA_Cloud_Pull {
             }
         }
         return $out;
+    }
+
+    /** Fixed-vocabulary error code for alerts (never the upstream message). */
+    private static function code($e) {
+        $c = is_wp_error($e) ? (string) $e->get_error_code() : 'error';
+        return preg_match('/^[a-z0-9_]{1,40}$/', $c) ? $c : 'error';
     }
 
     private static function unit_key($ref, $i) { return $ref . '#' . (int) $i; }
@@ -184,7 +191,7 @@ class MHA_Cloud_Pull {
             if ($map['status'] === 'cancelled') { if ($live) { self::map_put($key, $v, $u, (int) $map['resa_id'], 'cancelled'); } return 'skipped'; }
             if (!$live) { return 'would'; }
             $r = self::writer()->cancel((int) $map['resa_id']);
-            if (is_wp_error($r)) { self::fail($key, 'HBook refused the cancellation of reservation #' . (int) $map['resa_id'] . ': ' . $r->get_error_message()); return 'failed'; }
+            if (is_wp_error($r)) { self::fail($key, 'HBook refused the cancellation of reservation #' . (int) $map['resa_id'] . ' (' . self::code($r) . ').'); return 'failed'; }
             self::map_put($key, $v, $u, (int) $map['resa_id'], 'cancelled');
             self::clear_failure($key);
             return 'cancelled';
@@ -203,8 +210,7 @@ class MHA_Cloud_Pull {
         if (!$live) { return 'would'; }
         $r = self::writer()->create(self::hbook_payload($v, $u, $i));
         if (is_wp_error($r) || !is_array($r) || empty($r['id'])) {
-            $why = is_wp_error($r) ? $r->get_error_message() : 'no reservation id returned';
-            self::fail($key, 'HBook refused the record: ' . $why);
+            self::fail($key, 'HBook refused the record (' . (is_wp_error($r) ? self::code($r) : 'no_id') . '). Enter it in HBook by hand.');
             return 'failed';
         }
         self::map_put($key, $v, $u, (int) $r['id'], 'confirmed');
@@ -249,8 +255,6 @@ class MHA_Cloud_Pull {
             'units'      => $units,
             'first_name' => isset($g['first_name']) ? sanitize_text_field((string) $g['first_name']) : '',
             'last_name'  => isset($g['last_name']) ? sanitize_text_field((string) $g['last_name']) : '',
-            'email'      => isset($g['email']) ? sanitize_text_field((string) $g['email']) : '',
-            'phone'      => isset($g['phone']) ? sanitize_text_field((string) $g['phone']) : '',
             'total'      => $total, // integer minor units
             'currency'   => isset($item['currency']) ? strtoupper(substr(sanitize_text_field((string) $item['currency']), 0, 3)) : 'CZK',
         ];
@@ -261,8 +265,7 @@ class MHA_Cloud_Pull {
         $n = count($v['units']);
         $total = $v['total'] / 100;
         $comment = 'MATOVA Cloud booking ' . $v['reference'] . ($n > 1 ? ' (unit ' . ((int) $i + 1) . ' of ' . $n . ')' : '')
-            . ' (paid and confirmed in MATOVA Cloud; HBook record only).'
-            . "\n" . 'Guest e-mail: ' . ($v['email'] !== '' ? $v['email'] : '-') . "\n" . 'Guest phone: ' . ($v['phone'] !== '' ? $v['phone'] : '-')
+            . ' (paid and confirmed in MATOVA Cloud; HBook record only). Kontakt v MATOVA Cloud.'
             . "\n" . 'Total in Cloud (whole booking): ' . number_format($total, 2, '.', '') . ' ' . $v['currency'];
         return [
             'check_in'      => $v['check_in'],
