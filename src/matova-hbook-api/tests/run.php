@@ -351,6 +351,58 @@ ok($d['ok'] && isset($d['data']['events'], $d['data']['next_cursor']), 'events e
 $d = envelope($guestController->show(req('GET', ['id' => 2])));
 ok($d['ok'] && $d['data']['last_name'] === 'Novakova', 'guest read shapes info JSON into fields');
 
+// HBOOK-API-02 (2.4.2): /guests/{id} defaults to id + name; contact details need
+// include=guest AND scope >= ops-write. /reservations/search matches e-mail,
+// phone and address only for ops-write+; a read key matches ids and names only.
+$prevCtx = MHA_Auth::context();
+$setCtx = function ($scope) {
+    $p = new ReflectionProperty('MHA_Auth', 'ctx');
+    $p->setAccessible(true);
+    $p->setValue(null, $scope === null ? null : ['id' => 'k_t_' . $scope, 'consumer' => 't', 'scope' => $scope, 'resort' => 'srdicko']);
+};
+$setCtx('read');
+$d = envelope($guestController->show(req('GET', ['id' => 2])));
+eq(['id', 'first_name', 'last_name'], array_keys($d['data']), 'read key: guest is id + name only');
+eq('Petr', $d['data']['first_name'], 'read key: guest first_name present');
+eq(['first_name', 'last_name'], $d['meta']['pii_fields'] ?? null, 'read key: meta.pii_fields is the name only');
+$r = $guestController->show(req('GET', ['id' => 2, 'include' => 'guest']));
+eq(403, $r->get_status(), 'read key + include=guest -> HTTP 403');
+eq('forbidden', envelope($r)['error']['code'] ?? null, 'read key + include=guest -> forbidden');
+ok(strpos(json_encode(envelope($r)), 'example.test') === false, 'read key + include=guest: no e-mail in the 403 body');
+$r = $guestController->show(req('GET', ['id' => 2, 'include' => 'payments, GUEST']));
+eq(403, $r->get_status(), 'include token match is case/space-insensitive (GUEST in a list -> 403 at read)');
+$setCtx(null);
+$r = $guestController->show(req('GET', ['id' => 2, 'include' => 'guest']));
+eq(403, $r->get_status(), 'no principal + include=guest -> 403');
+$setCtx('ops-write');
+$d = envelope($guestController->show(req('GET', ['id' => 2])));
+eq(['id', 'first_name', 'last_name'], array_keys($d['data']), 'ops-write key without include: still name only');
+$d = envelope($guestController->show(req('GET', ['id' => 2, 'include' => 'guest'])));
+ok($d['ok'], 'ops-write key + include=guest ok');
+eq('petr.novak@example.test', $d['data']['email'] ?? null, 'ops-write + include=guest: e-mail present');
+eq('+420600000002', $d['data']['phone'] ?? null, 'ops-write + include=guest: phone present');
+eq(['guest'], $d['meta']['include'] ?? null, 'ops-write + include=guest: meta.include records guest');
+ok(in_array('email', $d['meta']['pii_fields'] ?? [], true), 'ops-write + include=guest: meta.pii_fields lists email');
+$setCtx('admin');
+$d = envelope($guestController->show(req('GET', ['id' => 2, 'include' => 'guest'])));
+eq('petr.novak@example.test', $d['data']['email'] ?? null, 'admin + include=guest: e-mail present');
+$r = $guestController->show(req('GET', ['id' => 99999, 'include' => 'guest']));
+eq(404, $r->get_status(), 'admin + missing guest -> 404');
+
+$hasR2 = function ($d) { return !empty(array_filter($d['data']['reservations'] ?? [], fn($r) => $r['id'] === 2)); };
+$setCtx('read');
+ok(!$hasR2(envelope($resController->search(req('GET', ['q' => 'petr.novak@example'])))), 'read key: search by e-mail does not match');
+ok(!$hasR2(envelope($resController->search(req('GET', ['q' => '+420600000002'])))), 'read key: search by phone does not match');
+ok($hasR2(envelope($resController->search(req('GET', ['q' => 'novakova'])))), 'read key: search by last name (any case) still matches');
+ok($hasR2(envelope($resController->search(req('GET', ['q' => 'PETR'])))), 'read key: search by first name matches');
+eq(0, envelope($resController->search(req('GET', ['q' => 'example.test'])))['data']['count'] ?? null, 'read key: an e-mail domain matches no reservation at all');
+$setCtx(null);
+ok(!$hasR2(envelope($resController->search(req('GET', ['q' => 'petr.novak@example'])))), 'no principal: search by e-mail does not match');
+$setCtx('ops-write');
+ok($hasR2(envelope($resController->search(req('GET', ['q' => 'petr.novak@example'])))), 'ops-write key: search by e-mail matches');
+ok($hasR2(envelope($resController->search(req('GET', ['q' => '+420600000002'])))), 'ops-write key: search by phone matches');
+$p = new ReflectionProperty('MHA_Auth', 'ctx'); $p->setAccessible(true); $p->setValue(null, $prevCtx);
+
 /* ================================================================= WRITES */
 
 area('writes');
@@ -517,7 +569,23 @@ ok(!isset($d3['customer']) && !isset($d3['first_name']) && !isset($d3['email']) 
 ok(array_key_exists('customer_id', $d3) && $d3['customer_id'] === 3, 'default carries customer_id only');
 eq(false, $def['meta']['pii_included'], 'meta records pii_included=false by default');
 
-// include=guest: PII appears; meta records it.
+// HBOOK-API-02 (2.4.2): include=guest on reservation routes needs ops-write+; guest_name stays at read.
+$ctxBeforeGuest = MHA_Auth::context();
+$setCtx('read');
+$r = $resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'guest']));
+eq(403, $r->get_status(), 'read key: /reservations include=guest -> 403');
+ok(strpos(json_encode(envelope($r)), 'example.test') === false, 'read key: the 403 carries no e-mail');
+$r = $resController->show(req('GET', ['id' => 1, 'include' => 'guest_name,guest']));
+eq(403, $r->get_status(), 'read key: /reservations/{id} include=guest_name,guest -> 403');
+$r = $resController->show(req('GET', ['id' => 424242, 'include' => 'guest']));
+eq(403, $r->get_status(), 'read key: include=guest on a missing id is 403 too (no existence oracle)');
+$gr = envelope($resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'guest_name'])));
+ok($gr['ok'] ?? false, 'read key: include=guest_name still allowed');
+$setCtx(null);
+eq(403, $resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'guest']))->get_status(), 'no principal: include=guest -> 403');
+$setCtx('ops-write');
+
+// include=guest (ops-write key): PII appears; meta records it.
 $g = envelope($resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'guest'])));
 $g3 = null; foreach ($g['data']['reservations'] as $r) { if ($r['id'] === 3) { $g3 = $r; } }
 ok($g3 && isset($g3['customer']) && $g3['customer']['first_name'] === 'Eva' && $g3['customer']['email'] === 'eva.dvorak@example.test', 'include=guest adds customer PII');
@@ -546,11 +614,21 @@ $gb = envelope($resController->index(req('GET', ['from' => '2026-07-01', 'to' =>
 $gb3 = null; foreach ($gb['data']['reservations'] as $r) { if ($r['id'] === 3) { $gb3 = $r; } }
 ok($gb3 && $gb3['customer']['email'] === 'eva.dvorak@example.test' && array_key_exists('special_requests', $gb3), 'guest + guest_name: full guest shape wins');
 eq(['first_name', 'last_name', 'email', 'phone', 'special_requests'], $gb['meta']['pii_fields'], 'meta pii_fields lists all fields when guest is included');
+$p = new ReflectionProperty('MHA_Auth', 'ctx'); $p->setAccessible(true); $p->setValue(null, $ctxBeforeGuest);
 // HBOOK-API-01 (2.4.2): raw additional_info / admin_comment only with include=notes.
 ok($d3 && !array_key_exists('additional_info', $d3) && !array_key_exists('admin_comment', $d3), 'default row carries neither additional_info nor admin_comment');
 ok($gn3 && !array_key_exists('additional_info', $gn3) && !array_key_exists('admin_comment', $gn3), 'guest_name row carries neither additional_info nor admin_comment');
 ok($g3 && !array_key_exists('additional_info', $g3) && !array_key_exists('admin_comment', $g3), 'guest row carries neither (special_requests is the parsed form)');
 $GLOBALS['wpdb']->query("UPDATE wp_hb_resa SET additional_info = '{\"speciln_poadavky\":\"late arrival\"}', admin_comment = 'staff note' WHERE id = 3");
+// S&P LOW (2.4.2): include=notes needs ops-write+ (a resort form can put contact fields into additional_info).
+$ctxBeforeNotes = MHA_Auth::context();
+$setCtx('read');
+eq(403, $resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'notes']))->get_status(), 'read key: /reservations include=notes -> 403');
+eq(403, $resController->show(req('GET', ['id' => 3, 'include' => 'notes']))->get_status(), 'read key: /reservations/{id} include=notes -> 403');
+$rn = $resController->search(req('GET', ['q' => 'AB0003', 'include' => 'notes']));
+eq(403, $rn->get_status(), 'read key: /reservations/search include=notes -> 403');
+ok(strpos(json_encode(envelope($rn)), 'staff note') === false, 'read key: the 403 carries no note text');
+$setCtx('ops-write');
 $nt = envelope($resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'notes'])));
 $nt3 = null; foreach ($nt['data']['reservations'] as $r) { if ($r['id'] === 3) { $nt3 = $r; } }
 ok($nt3 && $nt3['admin_comment'] === 'staff note' && strpos((string) $nt3['additional_info'], 'late arrival') !== false, 'include=notes returns the stored additional_info and admin_comment');
@@ -568,6 +646,7 @@ ok(count($sr['data']['reservations']) > 0 && $srOk, '/reservations/search defaul
 eq(false, $sr['meta']['pii_included'], '/reservations/search meta records pii_included=false by default');
 $srn = envelope($resController->search(req('GET', ['q' => 'AB0003', 'include' => 'notes'])));
 ok(count($srn['data']['reservations']) === 1 && $srn['data']['reservations'][0]['admin_comment'] === 'staff note' && $srn['meta']['pii_included'] === true, '/reservations/search include=notes returns notes and records it in meta');
+$p = new ReflectionProperty('MHA_Auth', 'ctx'); $p->setAccessible(true); $p->setValue(null, $ctxBeforeNotes);
 // /events: reservation.created never carries guest form data, notes or contact (new and pre-2.4.2 rows).
 $preE = MHA_Store::last_event_id();
 do_action('hb_create_reservation', ['check_in' => '2026-09-01', 'check_out' => '2026-09-03', 'accom_id' => 101, 'status' => 'new', 'additional_info' => '{"x":"secret"}', 'admin_comment' => 'note', 'email' => 'a@example.test', 'first_name' => 'X']);

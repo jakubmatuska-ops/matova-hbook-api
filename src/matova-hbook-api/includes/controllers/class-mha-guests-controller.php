@@ -3,8 +3,12 @@ if (!defined('ABSPATH')) { exit; }
 
 /**
  * Guests controller.
- *   GET   /guests/{id}   (read)
+ *   GET   /guests/{id}   (read: id + name only; ?include=guest needs ops-write)
  *   PATCH /guests/{id}   (ops-write) — updates hb_customers.info via native method
+ *
+ * HBOOK-API-02 (2.4.2): a read key gets {id, first_name, last_name}. E-mail,
+ * phone, address, the raw info JSON and nb_resa need ?include=guest AND a key
+ * of scope ops-write or above; include=guest on a read key is 403.
  */
 class MHA_Guests_Controller extends MHA_Controller {
 
@@ -29,12 +33,41 @@ class MHA_Guests_Controller extends MHA_Controller {
     public function show(WP_REST_Request $req) {
         return $this->wrap(function () use ($req) {
             $id = (int) $req->get_param('id');
+            $full = self::wants_contact($req);
+            if ($full && !self::caller_may_see_contact()) {
+                return new WP_Error('forbidden', 'include=guest needs a key of scope ops-write or above.', ['status' => 403]);
+            }
             $cust = MHA_HBook::customer($id);
             if (!$cust) {
                 return new WP_Error('not_found', 'Guest not found.', ['status' => 404]);
             }
-            return $cust;
+            if (!$full) {
+                $cust = ['id' => $cust['id'], 'first_name' => $cust['first_name'], 'last_name' => $cust['last_name']];
+            }
+            return MHA_Response::ok($cust, $this->resort_id(), 200, [
+                'include'      => $full ? ['guest'] : [],
+                'pii_included' => true,
+                'pii_fields'   => $full
+                    ? ['first_name', 'last_name', 'email', 'phone', 'street', 'city', 'zip', 'country', 'info']
+                    : ['first_name', 'last_name'],
+            ]);
         });
+    }
+
+    /** True when ?include= lists `guest`. */
+    private static function wants_contact(WP_REST_Request $req) {
+        $raw = $req->get_param('include');
+        if (!is_string($raw) || $raw === '') { return false; }
+        foreach (explode(',', $raw) as $tok) {
+            if (trim(strtolower($tok)) === 'guest') { return true; }
+        }
+        return false;
+    }
+
+    /** Contact details need ops-write or above (HBOOK-API-02). No principal = no. */
+    public static function caller_may_see_contact() {
+        $ctx = MHA_Auth::context();
+        return is_array($ctx) && MHA_Auth::scope_allows($ctx['scope'] ?? '', 'ops-write');
     }
 
     public function update(WP_REST_Request $req) {

@@ -124,6 +124,7 @@ paths:
           schema:
             type: string
             format: date-time
+        - $ref: '#/components/parameters/ReservationInclude'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -200,8 +201,12 @@ paths:
       operationId: getReservation
       summary: Get one reservation
       description: |
+        Guest, notes and payment details only on request (see `include`).
+
         x-scope: read
       x-scope: read
+      parameters:
+        - $ref: '#/components/parameters/ReservationInclude'
       responses:
         '200':
           description: Reservation envelope
@@ -274,7 +279,10 @@ paths:
       operationId: searchReservations
       summary: Search reservations
       description: |
-        Free-text search across guest name/email, alphanum_id and reservation id.
+        Free-text search across alphanum_id, uid, reservation id and the
+        guest's first/last name. With a key of scope ops-write or above the
+        guest's e-mail and contact details (phone, address) match too (2.4.2,
+        HBOOK-API-02); a read key never matches on them.
 
         x-scope: read
       x-scope: read
@@ -285,6 +293,7 @@ paths:
           schema:
             type: string
             minLength: 1
+        - $ref: '#/components/parameters/SearchInclude'
       responses:
         '200':
           description: Reservation list envelope
@@ -470,8 +479,14 @@ paths:
       operationId: getGuest
       summary: Get a guest record
       description: |
-        x-scope: read
+        By default only `id`, `first_name` and `last_name` (2.4.2,
+        HBOOK-API-02). Contact details need `include=guest` and a key of scope
+        ops-write or above.
+
+        x-scope: read (include=guest: ops-write)
       x-scope: read
+      parameters:
+        - $ref: '#/components/parameters/GuestInclude'
       responses:
         '200':
           description: Guest envelope
@@ -1106,6 +1121,40 @@ components:
       required: true
       schema:
         type: integer
+    ReservationInclude:
+      name: include
+      in: query
+      required: false
+      description: |
+        Comma-separated opt-in tokens; everything is off by default and the
+        response `meta` records `include`, `pii_included` and `pii_fields`.
+        `guest`: customer first/last name, e-mail, phone, special_requests;
+        needs a key of scope ops-write or above (2.4.2), else 403 `forbidden`.
+        `guest_name` (2.4.1): only `customer: {id, first_name, last_name}`.
+        `notes` (2.4.2): the raw guest form `additional_info` and staff
+        `admin_comment`; needs ops-write or above, else 403 `forbidden`. `payments`: the full `payments_logs` array.
+      schema:
+        type: string
+        example: guest_name,payments
+    SearchInclude:
+      name: include
+      in: query
+      required: false
+      description: |
+        `notes` (2.4.2) adds `additional_info` and `admin_comment` to each row
+        (ops-write or above, else 403); other tokens are ignored here.
+      schema:
+        type: string
+    GuestInclude:
+      name: include
+      in: query
+      required: false
+      description: |
+        `guest` (2.4.2): adds e-mail, phone, address, the raw `info` JSON and
+        `nb_resa`. Needs a key of scope ops-write or above; on a read key the
+        request is refused with 403 `forbidden`.
+      schema:
+        type: string
     BlockId:
       name: id
       in: path
@@ -1274,7 +1323,10 @@ components:
         - multi_resa_pending
     Reservation:
       type: object
-      description: One reservation row from hb_resa (field names mirror §8).
+      description: |
+        One reservation row from hb_resa (field names mirror §8). No field is
+        guaranteed: guest, notes and payment fields appear only with the
+        matching `include` token.
       properties:
         id:
           type: integer
@@ -1331,9 +1383,18 @@ components:
         additional_info:
           type: string
           nullable: true
+          description: Raw guest form JSON. Present only with include=notes (2.4.2).
         admin_comment:
           type: string
           nullable: true
+          description: Staff notes. Present only with include=notes (2.4.2).
+        customer:
+          type: object
+          nullable: true
+          description: |
+            Present only with include=guest (id, first_name, last_name, email,
+            phone) or include=guest_name (id, first_name, last_name).
+          additionalProperties: true
         lang:
           type: string
           nullable: true
@@ -1455,13 +1516,18 @@ components:
           type: string
     Guest:
       type: object
-      description: One hb_customers row; info JSON flattened into fields.
+      description: |
+        One hb_customers row; info JSON flattened into fields. GET returns only
+        `id`, `first_name`, `last_name` unless `include=guest` is sent with a
+        key of scope ops-write or above; PATCH (ops-write) returns every field.
+      required: [id, first_name, last_name]
       properties:
         id:
           type: integer
         email:
           type: string
           format: email
+          description: Only with include=guest (ops-write+).
         first_name:
           type: string
           nullable: true
@@ -1483,8 +1549,13 @@ components:
         country:
           type: string
           nullable: true
+        info:
+          type: object
+          additionalProperties: true
+          description: Raw HBook customer info JSON. Only with include=guest (ops-write+).
         nb_resa:
           type: integer
+          description: Only with include=guest (ops-write+).
     GuestInfo:
       type: object
       required: [email]
