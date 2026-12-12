@@ -78,6 +78,7 @@ Stub WP (`$wpdb`, `add_action/apply_filters`, `WP_REST_Request/Response`, `WP_Er
   - status confirmed, origin `matova-cloud`, no payment;
   - the HBook customer gets the name only, so HBook can never e-mail the guest. E-mail and phone are never read or stored in HBook; the comment says "Kontakt v MATOVA Cloud" (S&P MED).
   - Alert reasons are fixed strings with an error code, never upstream text.
+  - A refused name change does not block a cancellation. A later version retries it, but a tombstone (the last version a booking gets) never retries: for that case the staff alert is the remedy, and staff blank the name in HBook by hand.
   - A booking that leaves the property's scope arrives once as cancelled with an empty name: the name is blanked and the record cancelled. If it returns (confirmed, higher version) it is recorded afresh.
   - A newer version with a different guest name (e.g. Cloud's GDPR erasure, 'Erased guest #…') replaces the name on the HBook customer, also on cancelled records. The mapping keeps only a hash of the name.
   - WP-Cron runs only on site visits: off-season, drive `wp-cron.php` from a real hosting cron every 5 minutes so the 15-minute silence alert fires on time.
