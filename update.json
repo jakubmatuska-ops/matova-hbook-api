@@ -22,10 +22,12 @@
         "signature": "rqO4VBJ5iR4CDi91XoARsxguECMZjeT060+hnEC6XU4E12NC6T94DOiG1s3S1eyYnhf1W5dDpSS2ozsEPvAtBQ=="
       },
       "started_at": "2026-12-12T06:48:29.219Z",
-      "stage": 0,
-      "phase": "soak",
-      "phase_at": "2026-12-12T06:57:01.898Z",
-      "verified": {},
+      "stage": 1,
+      "phase": "assign",
+      "phase_at": "2026-12-12T09:03:31.587Z",
+      "verified": {
+        "borny": "2026-12-12T09:03:31.587Z"
+      },
       "baseline": {
         "borny": {
           "status": "live",
