@@ -325,7 +325,6 @@ class MHA_HBook {
                     $by_name = is_array($info) && (
                         self::ci_contains($info['first_name'] ?? '', $q)
                         || self::ci_contains($info['last_name'] ?? '', $q)
-                        || self::ci_contains(trim(($info['first_name'] ?? '') . ' ' . ($info['last_name'] ?? '')), $q)
                     );
                     if ($by_id || $by_name) { $rows[] = $r; }
                     if (count($rows) >= $limit) { break; }
