@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Matova HBook API
  * Description: Unified, versioned HBook API (matova/v2) for the Matova Group ecosystem. Read + scoped writes through HBook's native logic. Additive to legacy namespaces during migration.
- * Version: 2.4.0
+ * Version: 2.4.1
  * Author: Matova Group
  * Requires PHP: 7.4
  *
@@ -13,7 +13,7 @@
 
 if (!defined('ABSPATH')) { exit; }
 
-define('MHA_VERSION', '2.4.0');
+define('MHA_VERSION', '2.4.1');
 define('MHA_NS', 'matova/v2');
 define('MHA_DIR', plugin_dir_path(__FILE__));
 define('MHA_MIN_KEY_LEN', 32);

@@ -170,8 +170,12 @@ class MHA_HBook {
      * are added ONLY when $include_guest is true; otherwise the row carries
      * customer_id only. The full payments_logs array is added only when
      * $include_payments is true.
+     *
+     * $include_guest_name (2.4.1) is the minimal variant: customer id +
+     * first_name/last_name only — no email, phone or special_requests. When
+     * $include_guest is also true, the full guest shape wins.
      */
-    public static function enrich_reservation(array $row, $include_guest = false, $include_payments = false) {
+    public static function enrich_reservation(array $row, $include_guest = false, $include_payments = false, $include_guest_name = false) {
         $row['accommodation_type'] = self::accom_name($row['accom_id'] ?? null);
         $row['nights']             = self::nights($row['check_in'] ?? null, $row['check_out'] ?? null);
         $row['amount_paid']        = self::payments_sum($row['payments_logs'] ?? null);
@@ -193,6 +197,13 @@ class MHA_HBook {
                 'phone'      => $cust['phone'] ?? null,
             ] : null;
             $row['special_requests'] = self::special_requests($row['additional_info'] ?? null);
+        } elseif ($include_guest_name) {
+            $cust = (!empty($row['customer_id'])) ? self::customer((int) $row['customer_id']) : null;
+            $row['customer'] = $cust ? [
+                'id'         => $cust['id'],
+                'first_name' => $cust['first_name'] ?? null,
+                'last_name'  => $cust['last_name'] ?? null,
+            ] : null;
         }
         return $row;
     }
