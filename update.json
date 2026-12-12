@@ -35,8 +35,8 @@
       },
       "started_at": "2026-12-12T06:48:29.219Z",
       "stage": 2,
-      "phase": "update",
-      "phase_at": "2026-12-12T10:35:32.381Z",
+      "phase": "soak",
+      "phase_at": "2026-12-12T10:43:49.310Z",
       "verified": {
         "borny": "2026-12-12T09:03:31.587Z",
         "passage": "2026-12-12T10:27:10.725Z"
@@ -52,6 +52,15 @@
           "modify": "live"
         },
         "passage": {
+          "status": "live",
+          "note": "live",
+          "block": "live",
+          "payment": "live",
+          "guest": "live",
+          "create": "live",
+          "modify": "live"
+        },
+        "srdicko": {
           "status": "live",
           "note": "live",
           "block": "live",
