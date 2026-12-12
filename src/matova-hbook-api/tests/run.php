@@ -351,6 +351,57 @@ ok($d['ok'] && isset($d['data']['events'], $d['data']['next_cursor']), 'events e
 $d = envelope($guestController->show(req('GET', ['id' => 2])));
 ok($d['ok'] && $d['data']['last_name'] === 'Novakova', 'guest read shapes info JSON into fields');
 
+// HBOOK-API-02 (2.4.2): /guests/{id} defaults to id + name; contact details need
+// include=guest AND scope >= ops-write. /reservations/search matches e-mail,
+// phone and address only for ops-write+; a read key matches ids and names only.
+$prevCtx = MHA_Auth::context();
+$setCtx = function ($scope) {
+    $p = new ReflectionProperty('MHA_Auth', 'ctx');
+    $p->setAccessible(true);
+    $p->setValue(null, $scope === null ? null : ['id' => 'k_t_' . $scope, 'consumer' => 't', 'scope' => $scope, 'resort' => 'srdicko']);
+};
+$setCtx('read');
+$d = envelope($guestController->show(req('GET', ['id' => 2])));
+eq(['id', 'first_name', 'last_name'], array_keys($d['data']), 'read key: guest is id + name only');
+eq('Petr', $d['data']['first_name'], 'read key: guest first_name present');
+eq(['first_name', 'last_name'], $d['meta']['pii_fields'] ?? null, 'read key: meta.pii_fields is the name only');
+$r = $guestController->show(req('GET', ['id' => 2, 'include' => 'guest']));
+eq(403, $r->get_status(), 'read key + include=guest -> HTTP 403');
+eq('forbidden', envelope($r)['error']['code'] ?? null, 'read key + include=guest -> forbidden');
+ok(strpos(json_encode(envelope($r)), 'example.test') === false, 'read key + include=guest: no e-mail in the 403 body');
+$r = $guestController->show(req('GET', ['id' => 2, 'include' => 'payments, GUEST']));
+eq(403, $r->get_status(), 'include token match is case/space-insensitive (GUEST in a list -> 403 at read)');
+$setCtx(null);
+$r = $guestController->show(req('GET', ['id' => 2, 'include' => 'guest']));
+eq(403, $r->get_status(), 'no principal + include=guest -> 403');
+$setCtx('ops-write');
+$d = envelope($guestController->show(req('GET', ['id' => 2])));
+eq(['id', 'first_name', 'last_name'], array_keys($d['data']), 'ops-write key without include: still name only');
+$d = envelope($guestController->show(req('GET', ['id' => 2, 'include' => 'guest'])));
+ok($d['ok'], 'ops-write key + include=guest ok');
+eq('petr.novak@example.test', $d['data']['email'] ?? null, 'ops-write + include=guest: e-mail present');
+eq('+420600000002', $d['data']['phone'] ?? null, 'ops-write + include=guest: phone present');
+eq(['guest'], $d['meta']['include'] ?? null, 'ops-write + include=guest: meta.include records guest');
+ok(in_array('email', $d['meta']['pii_fields'] ?? [], true), 'ops-write + include=guest: meta.pii_fields lists email');
+$setCtx('admin');
+$d = envelope($guestController->show(req('GET', ['id' => 2, 'include' => 'guest'])));
+eq('petr.novak@example.test', $d['data']['email'] ?? null, 'admin + include=guest: e-mail present');
+$r = $guestController->show(req('GET', ['id' => 99999, 'include' => 'guest']));
+eq(404, $r->get_status(), 'admin + missing guest -> 404');
+
+$hasR2 = function ($d) { return !empty(array_filter($d['data']['reservations'] ?? [], fn($r) => $r['id'] === 2)); };
+$setCtx('read');
+ok(!$hasR2(envelope($resController->search(req('GET', ['q' => 'petr.novak@example'])))), 'read key: search by e-mail does not match');
+ok(!$hasR2(envelope($resController->search(req('GET', ['q' => '+420600000002'])))), 'read key: search by phone does not match');
+ok($hasR2(envelope($resController->search(req('GET', ['q' => 'novakova'])))), 'read key: search by last name (any case) still matches');
+ok($hasR2(envelope($resController->search(req('GET', ['q' => 'Petr Novakova'])))), 'read key: search by full name matches');
+$setCtx(null);
+ok(!$hasR2(envelope($resController->search(req('GET', ['q' => 'petr.novak@example'])))), 'no principal: search by e-mail does not match');
+$setCtx('ops-write');
+ok($hasR2(envelope($resController->search(req('GET', ['q' => 'petr.novak@example'])))), 'ops-write key: search by e-mail matches');
+ok($hasR2(envelope($resController->search(req('GET', ['q' => '+420600000002'])))), 'ops-write key: search by phone matches');
+$p = new ReflectionProperty('MHA_Auth', 'ctx'); $p->setAccessible(true); $p->setValue(null, $prevCtx);
+
 /* ================================================================= WRITES */
 
 area('writes');

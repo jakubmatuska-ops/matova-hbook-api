@@ -270,30 +270,81 @@ class MHA_HBook {
         return $row;
     }
 
-    /** Free-text search across customer name/email + reservation ids/alphanum. */
-    public static function search($q, $limit = 50) {
+    /**
+     * Free-text search across reservation ids/alphanum/uid and the guest.
+     *
+     * HBOOK-API-02 (2.4.2): with $match_contact (caller scope ops-write or
+     * above) the guest's e-mail and whole info JSON (phone, address...) match
+     * too. Without it only the guest's first/last name matches, so a read key
+     * cannot probe whether an e-mail or phone number belongs to a guest.
+     */
+    public static function search($q, $limit = 50, $match_contact = false) {
         global $wpdb;
         $resa = self::t('resa');
         $cust = self::t('customers');
-        $like = '%' . $wpdb->esc_like((string) $q) . '%';
+        $q = (string) $q;
+        $like = '%' . $wpdb->esc_like($q) . '%';
+        $limit = (int) $limit;
 
-        // Match on reservation id / alphanum / uid, or joined customer email/info.
-        $sql = "SELECT r.* FROM {$resa} r
-                LEFT JOIN {$cust} c ON c.id = r.customer_id
-                WHERE r.alphanum_id LIKE %s
-                   OR r.uid LIKE %s
-                   OR CAST(r.id AS CHAR) LIKE %s
-                   OR c.email LIKE %s
-                   OR c.info LIKE %s
-                ORDER BY r.id DESC LIMIT %d";
-        $rows = $wpdb->get_results(
-            $wpdb->prepare($sql, $like, $like, $like, $like, $like, (int) $limit),
-            ARRAY_A
-        );
+        if ($match_contact) {
+            $sql = "SELECT r.* FROM {$resa} r
+                    LEFT JOIN {$cust} c ON c.id = r.customer_id
+                    WHERE r.alphanum_id LIKE %s
+                       OR r.uid LIKE %s
+                       OR CAST(r.id AS CHAR) LIKE %s
+                       OR c.email LIKE %s
+                       OR c.info LIKE %s
+                    ORDER BY r.id DESC LIMIT %d";
+            $rows = $wpdb->get_results(
+                $wpdb->prepare($sql, $like, $like, $like, $like, $like, $limit),
+                ARRAY_A
+            );
+        } else {
+            // Name-only: the info LIKE is a coarse SQL pre-filter; each candidate
+            // matched only through the guest is kept only if q is in the decoded
+            // first_name / last_name. Pre-filter rows are capped generously.
+            $sql = "SELECT r.*, c.info AS mha_cust_info FROM {$resa} r
+                    LEFT JOIN {$cust} c ON c.id = r.customer_id
+                    WHERE r.alphanum_id LIKE %s
+                       OR r.uid LIKE %s
+                       OR CAST(r.id AS CHAR) LIKE %s
+                       OR c.info LIKE %s
+                    ORDER BY r.id DESC LIMIT %d";
+            $cand = $wpdb->get_results(
+                $wpdb->prepare($sql, $like, $like, $like, $like, max($limit * 10, 500)),
+                ARRAY_A
+            );
+            $rows = [];
+            if (is_array($cand)) {
+                foreach ($cand as $r) {
+                    $info = self::json_col($r['mha_cust_info'] ?? null);
+                    unset($r['mha_cust_info']);
+                    $by_id = self::ci_contains($r['alphanum_id'] ?? '', $q)
+                        || self::ci_contains($r['uid'] ?? '', $q)
+                        || self::ci_contains((string) ($r['id'] ?? ''), $q);
+                    $by_name = is_array($info) && (
+                        self::ci_contains($info['first_name'] ?? '', $q)
+                        || self::ci_contains($info['last_name'] ?? '', $q)
+                        || self::ci_contains(trim(($info['first_name'] ?? '') . ' ' . ($info['last_name'] ?? '')), $q)
+                    );
+                    if ($by_id || $by_name) { $rows[] = $r; }
+                    if (count($rows) >= $limit) { break; }
+                }
+            }
+        }
         if (!is_array($rows)) { $rows = []; }
         $out = [];
         foreach ($rows as $r) { $out[] = self::shape_resa($r); }
         return $out;
+    }
+
+    /** Case-insensitive substring test (UTF-8 aware when mbstring is present). */
+    private static function ci_contains($hay, $needle) {
+        $hay = is_scalar($hay) ? (string) $hay : '';
+        $needle = (string) $needle;
+        if ($needle === '' || $hay === '') { return false; }
+        if (function_exists('mb_stripos')) { return mb_stripos($hay, $needle, 0, 'UTF-8') !== false; }
+        return stripos($hay, $needle) !== false;
     }
 
     public static function customer($id) {

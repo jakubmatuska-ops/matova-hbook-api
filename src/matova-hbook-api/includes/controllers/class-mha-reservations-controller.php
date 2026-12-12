@@ -150,7 +150,8 @@ class MHA_Reservations_Controller extends MHA_Controller {
             $q = MHA_Request::string_param($req, 'q', true, 191);
             if (is_wp_error($q)) { return $q; }
             list($limit, ) = MHA_Request::pagination($req);
-            $rows = MHA_HBook::search($q, $limit);
+            // HBOOK-API-02: e-mail / phone / address matching only for ops-write+.
+            $rows = MHA_HBook::search($q, $limit, MHA_Guests_Controller::caller_may_see_contact());
             $inc = $this->parse_include($req);
             foreach ($rows as &$r) { $r = MHA_HBook::redact_notes($r, $inc['notes']); }
             unset($r);
