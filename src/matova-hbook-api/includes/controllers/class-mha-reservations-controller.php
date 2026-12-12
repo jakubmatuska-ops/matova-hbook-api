@@ -90,7 +90,7 @@ class MHA_Reservations_Controller extends MHA_Controller {
      */
     private function parse_include(WP_REST_Request $req) {
         $raw = $req->get_param('include');
-        $set = ['guest' => false, 'guest_name' => false, 'payments' => false, 'list' => []];
+        $set = ['guest' => false, 'guest_name' => false, 'payments' => false, 'list' => [], 'pii' => false, 'pii_fields' => []];
         if (!is_string($raw) || $raw === '') { return $set; }
         foreach (explode(',', $raw) as $tok) {
             $tok = trim(strtolower($tok));
