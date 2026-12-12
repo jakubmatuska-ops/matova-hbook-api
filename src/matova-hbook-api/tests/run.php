@@ -832,6 +832,7 @@ echo "\n[staged rollout — release selection]\n";
     MHA_Cloud_Pull::$writer = $W;
     MHA_Cloud_Pull::$mailer = function ($to, $sub, $body) use (&$mail) { $mail[] = [$to, $sub, $body]; };
     MHA_Cloud_Pull::$now = 1000000;
+    update_option('admin_email', 'staff@example.test'); // alert recipient (resorts use hb_email_default_address)
     $pages = []; $calls = [];
     MHA_Cloud_Pull::$fetcher = function ($url, $h) use (&$pages, &$calls) { $calls[] = [$url, $h]; return array_shift($pages) ?: [200, json_encode(['items' => [], 'next_cursor' => '', 'has_more' => false])]; };
     $item = function ($ref, $over = []) {
