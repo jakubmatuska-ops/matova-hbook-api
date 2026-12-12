@@ -1132,7 +1132,7 @@ components:
         needs a key of scope ops-write or above (2.4.2), else 403 `forbidden`.
         `guest_name` (2.4.1): only `customer: {id, first_name, last_name}`.
         `notes` (2.4.2): the raw guest form `additional_info` and staff
-        `admin_comment`. `payments`: the full `payments_logs` array.
+        `admin_comment`; needs ops-write or above, else 403 `forbidden`. `payments`: the full `payments_logs` array.
       schema:
         type: string
         example: guest_name,payments
@@ -1141,8 +1141,8 @@ components:
       in: query
       required: false
       description: |
-        `notes` (2.4.2) adds `additional_info` and `admin_comment` to each row;
-        other tokens are ignored here.
+        `notes` (2.4.2) adds `additional_info` and `admin_comment` to each row
+        (ops-write or above, else 403); other tokens are ignored here.
       schema:
         type: string
     GuestInclude:

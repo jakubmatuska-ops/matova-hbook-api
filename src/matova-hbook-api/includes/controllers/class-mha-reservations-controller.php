@@ -89,9 +89,9 @@ class MHA_Reservations_Controller extends MHA_Controller {
      * `notes` (raw additional_info + admin_comment; 2.4.2) and
      * `payments` (full payments_logs array). Default: none.
      */
-    /** HBOOK-API-02 (2.4.2): include=guest (e-mail, phone) needs ops-write+; read keys use guest_name. */
+    /** HBOOK-API-02 (2.4.2): include=guest (e-mail, phone) and include=notes (raw form, may hold contact fields) need ops-write+; read keys use guest_name. */
     private static function guest_forbidden() {
-        return new WP_Error('forbidden', 'include=guest needs a key of scope ops-write or above; use include=guest_name for the name only.', ['status' => 403]);
+        return new WP_Error('forbidden', 'include=guest and include=notes need a key of scope ops-write or above; use include=guest_name for the name only.', ['status' => 403]);
     }
 
     private function parse_include(WP_REST_Request $req) {
@@ -131,7 +131,7 @@ class MHA_Reservations_Controller extends MHA_Controller {
             list($limit, $offset) = MHA_Request::pagination($req);
 
             $inc = $this->parse_include($req);
-            if ($inc['guest'] && !MHA_Guests_Controller::caller_may_see_contact()) { return self::guest_forbidden(); }
+            if (($inc['guest'] || $inc['notes']) && !MHA_Guests_Controller::caller_may_see_contact()) { return self::guest_forbidden(); }
             $rows = MHA_HBook::reservations_in_window($from, $to, $status, $updated_since, $limit, $offset);
             foreach ($rows as &$r) { $r = MHA_HBook::redact_notes(MHA_HBook::enrich_reservation($r, $inc['guest'], $inc['payments'], $inc['guest_name']), $inc['notes']); }
             unset($r);
@@ -156,6 +156,8 @@ class MHA_Reservations_Controller extends MHA_Controller {
             $q = MHA_Request::string_param($req, 'q', true, 191);
             if (is_wp_error($q)) { return $q; }
             list($limit, ) = MHA_Request::pagination($req);
+            $inc = $this->parse_include($req);
+            if ($inc['notes'] && !MHA_Guests_Controller::caller_may_see_contact()) { return self::guest_forbidden(); }
             // HBOOK-API-02: e-mail / phone / address matching only for ops-write+.
             $rows = MHA_HBook::search($q, $limit, MHA_Guests_Controller::caller_may_see_contact());
             $inc = $this->parse_include($req);
@@ -174,7 +176,7 @@ class MHA_Reservations_Controller extends MHA_Controller {
         return $this->wrap(function () use ($req) {
             $id = (int) $req->get_param('id');
             $inc = $this->parse_include($req);
-            if ($inc['guest'] && !MHA_Guests_Controller::caller_may_see_contact()) { return self::guest_forbidden(); }
+            if (($inc['guest'] || $inc['notes']) && !MHA_Guests_Controller::caller_may_see_contact()) { return self::guest_forbidden(); }
             $resa = MHA_HBook::reservation($id);
             if (!$resa) {
                 return new WP_Error('not_found', 'Reservation not found.', ['status' => 404]);

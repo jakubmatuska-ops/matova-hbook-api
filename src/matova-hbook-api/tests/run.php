@@ -620,6 +620,15 @@ ok($d3 && !array_key_exists('additional_info', $d3) && !array_key_exists('admin_
 ok($gn3 && !array_key_exists('additional_info', $gn3) && !array_key_exists('admin_comment', $gn3), 'guest_name row carries neither additional_info nor admin_comment');
 ok($g3 && !array_key_exists('additional_info', $g3) && !array_key_exists('admin_comment', $g3), 'guest row carries neither (special_requests is the parsed form)');
 $GLOBALS['wpdb']->query("UPDATE wp_hb_resa SET additional_info = '{\"speciln_poadavky\":\"late arrival\"}', admin_comment = 'staff note' WHERE id = 3");
+// S&P LOW (2.4.2): include=notes needs ops-write+ (a resort form can put contact fields into additional_info).
+$ctxBeforeNotes = MHA_Auth::context();
+$setCtx('read');
+eq(403, $resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'notes']))->get_status(), 'read key: /reservations include=notes -> 403');
+eq(403, $resController->show(req('GET', ['id' => 3, 'include' => 'notes']))->get_status(), 'read key: /reservations/{id} include=notes -> 403');
+$rn = $resController->search(req('GET', ['q' => 'AB0003', 'include' => 'notes']));
+eq(403, $rn->get_status(), 'read key: /reservations/search include=notes -> 403');
+ok(strpos(json_encode(envelope($rn)), 'staff note') === false, 'read key: the 403 carries no note text');
+$setCtx('ops-write');
 $nt = envelope($resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'notes'])));
 $nt3 = null; foreach ($nt['data']['reservations'] as $r) { if ($r['id'] === 3) { $nt3 = $r; } }
 ok($nt3 && $nt3['admin_comment'] === 'staff note' && strpos((string) $nt3['additional_info'], 'late arrival') !== false, 'include=notes returns the stored additional_info and admin_comment');
@@ -637,6 +646,7 @@ ok(count($sr['data']['reservations']) > 0 && $srOk, '/reservations/search defaul
 eq(false, $sr['meta']['pii_included'], '/reservations/search meta records pii_included=false by default');
 $srn = envelope($resController->search(req('GET', ['q' => 'AB0003', 'include' => 'notes'])));
 ok(count($srn['data']['reservations']) === 1 && $srn['data']['reservations'][0]['admin_comment'] === 'staff note' && $srn['meta']['pii_included'] === true, '/reservations/search include=notes returns notes and records it in meta');
+$p = new ReflectionProperty('MHA_Auth', 'ctx'); $p->setAccessible(true); $p->setValue(null, $ctxBeforeNotes);
 // /events: reservation.created never carries guest form data, notes or contact (new and pre-2.4.2 rows).
 $preE = MHA_Store::last_event_id();
 do_action('hb_create_reservation', ['check_in' => '2026-09-01', 'check_out' => '2026-09-03', 'accom_id' => 101, 'status' => 'new', 'additional_info' => '{"x":"secret"}', 'admin_comment' => 'note', 'email' => 'a@example.test', 'first_name' => 'X']);

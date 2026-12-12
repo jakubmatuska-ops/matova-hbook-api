@@ -111,6 +111,8 @@ clearly-named metrics plus the existing `occupied` list (kept for back-compat):
   HBOOK-API-02):** needs a key of scope ops-write or above (403 `forbidden`
   otherwise, checked before the lookup). Read keys use `include=guest_name`.
   This replaces the earlier "read scope is sufficient" for the `guest` token.
+  `include=notes` (all three reservation routes) needs ops-write too, because a
+  resort's booking form can put contact fields into `additional_info`.
 - **`GET /reservations/search` (2.4.2, HBOOK-API-02):** a read key matches on
   reservation id, alphanum_id, uid and the guest's first/last name only; e-mail,
   phone and address match only for ops-write and above.
