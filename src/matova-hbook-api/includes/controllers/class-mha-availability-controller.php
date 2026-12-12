@@ -37,14 +37,14 @@ class MHA_Availability_Controller extends MHA_Controller {
             [
                 'methods'             => 'POST',
                 'callback'            => [$this, 'create_block'],
-                'permission_callback' => MHA_Auth::require_scope('ops-write'),
+                'permission_callback' => MHA_Auth::require_scope('blocks-write'),
             ],
         ]);
 
         register_rest_route($ns, '/blocked/(?P<id>\d+)', [
             'methods'             => 'DELETE',
             'callback'            => [$this, 'delete_block'],
-            'permission_callback' => MHA_Auth::require_scope('ops-write'),
+            'permission_callback' => MHA_Auth::require_scope('blocks-write'),
         ]);
 
         register_rest_route($ns, '/rules', [
@@ -130,7 +130,12 @@ class MHA_Availability_Controller extends MHA_Controller {
                 if (is_wp_error($to)) { return $to; }
                 $comment = MHA_Request::string_param($req, 'comment', false, 1000);
                 if (is_wp_error($comment)) { return $comment; }
-                return MHA_HBook::create_block($accom_id, $accom_num, $from, $to, $comment ?: '');
+                $comment = $comment ?: '';
+                if (MHA_Auth::is_sync_caller()) {
+                    // Every block a sync key creates carries the tag, so it can only ever remove its own.
+                    $comment = trim(MHA_Auth::SYNC_BLOCK_TAG . ' ' . $comment);
+                }
+                return MHA_HBook::create_block($accom_id, $accom_num, $from, $to, $comment);
             }
         );
     }
@@ -140,7 +145,13 @@ class MHA_Availability_Controller extends MHA_Controller {
         return $this->mutate(
             $req, 'DELETE /blocked/{id}', 'block', $id,
             function () use ($id) { return MHA_HBook::blocked_row($id); },
-            function () use ($id) { return MHA_HBook::delete_block($id); }
+            function () use ($id) {
+                if (MHA_Auth::is_sync_caller()) {
+                    $g = MHA_HBook::sync_may_delete_block($id);
+                    if ($g !== true) { return $g; }
+                }
+                return MHA_HBook::delete_block($id);
+            }
         );
     }
 }

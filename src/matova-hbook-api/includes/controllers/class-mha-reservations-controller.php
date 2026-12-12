@@ -131,7 +131,7 @@ class MHA_Reservations_Controller extends MHA_Controller {
             list($limit, $offset) = MHA_Request::pagination($req);
 
             $inc = $this->parse_include($req);
-            if (($inc['guest'] || $inc['notes']) && !MHA_Guests_Controller::caller_may_see_contact()) { return self::guest_forbidden(); }
+            if (($inc['guest'] && !MHA_Guests_Controller::caller_may_see_contact()) || ($inc['notes'] && !MHA_Guests_Controller::caller_may_see_notes())) { return self::guest_forbidden(); }
             $rows = MHA_HBook::reservations_in_window($from, $to, $status, $updated_since, $limit, $offset);
             foreach ($rows as &$r) { $r = MHA_HBook::redact_notes(MHA_HBook::enrich_reservation($r, $inc['guest'], $inc['payments'], $inc['guest_name']), $inc['notes']); }
             unset($r);
@@ -157,7 +157,7 @@ class MHA_Reservations_Controller extends MHA_Controller {
             if (is_wp_error($q)) { return $q; }
             list($limit, ) = MHA_Request::pagination($req);
             $inc = $this->parse_include($req);
-            if ($inc['notes'] && !MHA_Guests_Controller::caller_may_see_contact()) { return self::guest_forbidden(); }
+            if ($inc['notes'] && !MHA_Guests_Controller::caller_may_see_notes()) { return self::guest_forbidden(); }
             // HBOOK-API-02: e-mail / phone / address matching only for ops-write+.
             $rows = MHA_HBook::search($q, $limit, MHA_Guests_Controller::caller_may_see_contact());
             $inc = $this->parse_include($req);
@@ -176,7 +176,7 @@ class MHA_Reservations_Controller extends MHA_Controller {
         return $this->wrap(function () use ($req) {
             $id = (int) $req->get_param('id');
             $inc = $this->parse_include($req);
-            if (($inc['guest'] || $inc['notes']) && !MHA_Guests_Controller::caller_may_see_contact()) { return self::guest_forbidden(); }
+            if (($inc['guest'] && !MHA_Guests_Controller::caller_may_see_contact()) || ($inc['notes'] && !MHA_Guests_Controller::caller_may_see_notes())) { return self::guest_forbidden(); }
             $resa = MHA_HBook::reservation($id);
             if (!$resa) {
                 return new WP_Error('not_found', 'Reservation not found.', ['status' => 404]);

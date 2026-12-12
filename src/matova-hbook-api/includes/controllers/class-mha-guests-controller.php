@@ -67,6 +67,12 @@ class MHA_Guests_Controller extends MHA_Controller {
     /** Contact details need ops-write or above (HBOOK-API-02). No principal = no. */
     public static function caller_may_see_contact() {
         $ctx = MHA_Auth::context();
+        return is_array($ctx) && MHA_Auth::scope_allows($ctx['scope'] ?? '', 'guest-contact');
+    }
+
+    /** Raw guest form data and staff comments (include=notes): ops-write or above, never sync. */
+    public static function caller_may_see_notes() {
+        $ctx = MHA_Auth::context();
         return is_array($ctx) && MHA_Auth::scope_allows($ctx['scope'] ?? '', 'ops-write');
     }
 

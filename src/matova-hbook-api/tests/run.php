@@ -647,6 +647,54 @@ eq(false, $sr['meta']['pii_included'], '/reservations/search meta records pii_in
 $srn = envelope($resController->search(req('GET', ['q' => 'AB0003', 'include' => 'notes'])));
 ok(count($srn['data']['reservations']) === 1 && $srn['data']['reservations'][0]['admin_comment'] === 'staff note' && $srn['meta']['pii_included'] === true, '/reservations/search include=notes returns notes and records it in meta');
 $p = new ReflectionProperty('MHA_Auth', 'ctx'); $p->setAccessible(true); $p->setValue(null, $ctxBeforeNotes);
+// 2.5.0: `sync` side scope for MATOVA Cloud: read + guest contact + its own availability blocks, nothing else.
+$rawSync = MHA_Auth::issue_key('matova-cloud', 'sync', 'srdicko', 'cloud sync');
+ok(is_string($rawSync), 'a sync key can be issued');
+ok(authorize($rawSync, 'read') === true, 'sync key passes read routes');
+ok(authorize($rawSync, 'blocks-write') === true, 'sync key passes the block write routes');
+foreach (['ops-write', 'admin'] as $need) {
+    $r = authorize($rawSync, $need);
+    ok(is_wp_error($r) && $r->get_error_code() === 'forbidden', "sync key is refused on $need routes");
+}
+$r = authorize($rawRead, 'blocks-write');
+ok(is_wp_error($r) && $r->get_error_code() === 'forbidden', 'a read key cannot write blocks');
+ok(authorize($rawOps, 'blocks-write') === true, 'ops-write still writes blocks');
+ok(MHA_Auth::scope_allows('admin', 'guest-contact') && !MHA_Auth::scope_allows('read', 'guest-contact'), 'guest-contact maps onto ops-write for ordinary keys');
+ok(!MHA_Auth::scope_allows('sync', 'nonsense') && !MHA_Auth::scope_allows('nonsense', 'read'), 'unknown scopes grant nothing');
+ok(is_wp_error(MHA_Auth::issue_key('x', 'superuser', 'srdicko')), 'unknown scope still refused at issue');
+$ctxBeforeSync = MHA_Auth::context();
+$setCtx('sync');
+$sg = $guestController->show(req('GET', ['id' => 2, 'include' => 'guest']));
+eq(200, $sg->get_status(), 'sync key: /guests/{id} include=guest -> 200 (contact needed to copy reservations)');
+eq(200, $resController->show(req('GET', ['id' => 3, 'include' => 'guest']))->get_status(), 'sync key: /reservations/{id} include=guest -> 200');
+eq(403, $resController->show(req('GET', ['id' => 3, 'include' => 'notes']))->get_status(), 'sync key: include=notes -> 403 (raw form data can hold ID numbers)');
+eq(403, $resController->index(req('GET', ['from' => '2026-07-01', 'to' => '2026-07-08', 'include' => 'guest,notes']))->get_status(), 'sync key: guest+notes together -> 403');
+eq(403, $resController->search(req('GET', ['q' => 'AB0003', 'include' => 'notes']))->get_status(), 'sync key: search include=notes -> 403');
+update_option('mha_write_mode', ['block' => 'dry_run']);
+$sb = envelope($availController->create_block(req('POST', ['accom_id' => 101, 'accom_num' => 1, 'from' => '2026-10-01', 'to' => '2026-10-03', 'comment' => 'cloud resa 77'], ['idempotency-key' => 'sync-blk-1'])));
+eq('[matova-cloud] cloud resa 77', $sb['data']['would']['comment'] ?? null, 'sync key: created blocks always carry the [matova-cloud] tag');
+$sb2 = envelope($availController->create_block(req('POST', ['accom_id' => 101, 'accom_num' => 1, 'from' => '2026-10-05', 'to' => '2026-10-06'], ['idempotency-key' => 'sync-blk-2'])));
+eq('[matova-cloud]', $sb2['data']['would']['comment'] ?? null, 'sync key: tag is set even without a comment');
+$GLOBALS['wpdb']->query("INSERT INTO wp_hb_accom_blocked (id, accom_id, accom_num, from_date, to_date, linked_resa_id, is_prepa_time, comment, uid) VALUES
+ (901, 103, 1, '2026-11-01', '2026-11-03', 0, 0, '[matova-cloud] cloud resa 1', 'c-901'),
+ (902, 103, 2, '2026-11-01', '2026-11-03', 0, 0, '[matova-cloud] cloud resa 2', 'c-902'),
+ (903, 103, 2, '2026-11-01', '2026-11-03', 0, 0, 'owner block', 'o-903')");
+eq(true, MHA_HBook::sync_may_delete_block(901), 'sync may delete its own tagged block');
+$g = MHA_HBook::sync_may_delete_block(1);
+ok(is_wp_error($g) && $g->get_error_code() === 'forbidden', 'sync may not delete an owner block (untagged)');
+$g = MHA_HBook::sync_may_delete_block(902);
+ok(is_wp_error($g) && $g->get_error_code() === 'conflict', 'sync may not delete its block when an untagged twin on the same unit+dates would go too');
+$g = MHA_HBook::sync_may_delete_block(99999);
+ok(is_wp_error($g) && $g->get_error_code() === 'not_found', 'sync delete of a missing block -> not_found');
+$dr = $availController->delete_block(req('DELETE', ['id' => 1], ['idempotency-key' => 'sync-del-owner']));
+eq(403, $dr->get_status(), 'sync key: DELETE /blocked/{owner block} -> 403 via the route');
+$dr = envelope($availController->delete_block(req('DELETE', ['id' => 901], ['idempotency-key' => 'sync-del-own'])));
+ok($dr['ok'] && ($dr['data']['mode'] ?? '') === 'dry_run' && ($dr['data']['would']['action'] ?? '') === 'delete_block', 'sync key: DELETE own block passes the guard (dry_run would delete)');
+$setCtx('ops-write');
+$ob = envelope($availController->create_block(req('POST', ['accom_id' => 101, 'accom_num' => 1, 'from' => '2026-10-07', 'to' => '2026-10-08', 'comment' => 'painting'], ['idempotency-key' => 'ops-blk-1'])));
+eq('painting', $ob['data']['would']['comment'] ?? null, 'ops-write blocks are not tagged');
+$GLOBALS['wpdb']->query("DELETE FROM wp_hb_accom_blocked WHERE id IN (901, 902, 903)");
+$p = new ReflectionProperty('MHA_Auth', 'ctx'); $p->setAccessible(true); $p->setValue(null, $ctxBeforeSync);
 // /events: reservation.created never carries guest form data, notes or contact (new and pre-2.4.2 rows).
 $preE = MHA_Store::last_event_id();
 do_action('hb_create_reservation', ['check_in' => '2026-09-01', 'check_out' => '2026-09-03', 'accom_id' => 101, 'status' => 'new', 'additional_info' => '{"x":"secret"}', 'admin_comment' => 'note', 'email' => 'a@example.test', 'first_name' => 'X']);

@@ -156,7 +156,7 @@ class MHA_Admin {
         wp_nonce_field('mha_admin');
         echo '<input type="hidden" name="mha_action" value="issue_key">';
         echo '<input type="text" name="consumer" placeholder="consumer (e.g. matova-ops)" class="regular-text"> ';
-        echo '<select name="scope"><option value="read">read</option><option value="ops-write">ops-write</option><option value="admin">admin</option></select> ';
+        echo '<select name="scope"><option value="read">read</option><option value="ops-write">ops-write</option><option value="admin">admin</option><option value="sync">sync (MATOVA Cloud: read + own blocks)</option></select> ';
         echo '<input type="text" name="resort" value="' . esc_attr($resort) . '" class="small-text"> ';
         submit_button('Issue key', 'secondary', 'submit', false);
         echo '</form>';

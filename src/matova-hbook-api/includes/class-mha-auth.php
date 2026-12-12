@@ -21,6 +21,26 @@ class MHA_Auth {
 
     const SCOPE_RANK = ['read' => 1, 'ops-write' => 2, 'admin' => 3];
 
+    /**
+     * 2.5.0: `sync` is a side scope for MATOVA Cloud's two-way sync, outside the rank chain.
+     * It may do what `read` does, see guest contact details (include=guest, needed to copy
+     * reservations) and create/delete availability blocks tagged as its own. It may NOT see
+     * raw notes (include=notes), change reservations, payments or guests, or call Comgate.
+     */
+    const SCOPE_SYNC = 'sync';
+    const SYNC_GRANTS = ['read', 'blocks-write', 'guest-contact'];
+    const SYNC_BLOCK_TAG = '[matova-cloud]';
+
+    /** Scopes a key may be issued with. */
+    public static function valid_scope($scope) {
+        return isset(self::SCOPE_RANK[$scope]) || $scope === self::SCOPE_SYNC;
+    }
+
+    /** True when the current caller holds the sync side scope. */
+    public static function is_sync_caller() {
+        return is_array(self::$ctx) && (self::$ctx['scope'] ?? '') === self::SCOPE_SYNC;
+    }
+
     /** The authenticated principal for the current request, set by authorize(). */
     private static $ctx = null;
 
@@ -78,6 +98,9 @@ class MHA_Auth {
     }
 
     public static function scope_allows($have, $need) {
+        if ($have === self::SCOPE_SYNC) { return in_array($need, self::SYNC_GRANTS, true); }
+        // Capability names below map onto the rank chain for ordinary keys.
+        if ($need === 'blocks-write' || $need === 'guest-contact') { $need = 'ops-write'; }
         $h = self::SCOPE_RANK[$have] ?? 0;
         $n = self::SCOPE_RANK[$need] ?? 99;
         return $h >= $n;
@@ -151,7 +174,7 @@ class MHA_Auth {
      * Issue a new key (admin/CLI helper). Stores the hash, returns the raw key ONCE.
      */
     public static function issue_key($consumer, $scope, $resort, $label = '') {
-        if (!isset(self::SCOPE_RANK[$scope])) { return new WP_Error('bad_request', 'Unknown scope'); }
+        if (!self::valid_scope($scope)) { return new WP_Error('bad_request', 'Unknown scope'); }
         $raw = 'mha_' . bin2hex(random_bytes(24)); // >= 32 chars
         $records = get_option(self::OPT_KEYS, []);
         if (!is_array($records)) { $records = []; }

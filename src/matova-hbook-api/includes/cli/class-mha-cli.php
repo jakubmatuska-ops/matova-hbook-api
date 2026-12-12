@@ -69,8 +69,8 @@ class MHA_CLI {
             WP_CLI::error('--consumer, --scope and --resort are all required.');
             return;
         }
-        if (!isset(MHA_Auth::SCOPE_RANK[$scope])) {
-            WP_CLI::error('Unknown scope "' . $scope . '". Valid: ' . implode(', ', array_keys(MHA_Auth::SCOPE_RANK)) . '.');
+        if (!MHA_Auth::valid_scope($scope)) {
+            WP_CLI::error('Unknown scope "' . $scope . '". Valid: ' . implode(', ', array_keys(MHA_Auth::SCOPE_RANK)) . ', ' . MHA_Auth::SCOPE_SYNC . '.');
             return;
         }
         if (!array_key_exists($resort, MHA_Config::all_resorts())) {
