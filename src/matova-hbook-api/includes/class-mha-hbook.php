@@ -465,6 +465,33 @@ class MHA_HBook {
         return $row;
     }
 
+    /** Price set-up tables copied as stored (2.5.0, /pricing/tables). Missing tables come back empty. */
+    const PRICING_TABLES = [
+        'seasons', 'seasons_dates',
+        'rates', 'rates_accom', 'rates_seasons', 'rates_rules',
+        'discounts', 'discounts_accom', 'discounts_seasons', 'discounts_rules',
+        'fees', 'fees_accom',
+        'coupons', 'coupons_accom', 'coupons_seasons', 'coupons_rules',
+        'booking_rules_accom', 'booking_rules_seasons',
+    ];
+
+    public static function pricing_tables() {
+        global $wpdb;
+        $out = [];
+        $can = method_exists($wpdb, 'suppress_errors');
+        $prev = $can ? $wpdb->suppress_errors(true) : null;
+        foreach (self::PRICING_TABLES as $name) {
+            try {
+                $rows = $wpdb->get_results('SELECT * FROM ' . self::t($name), ARRAY_A);
+            } catch (\Throwable $e) {
+                $rows = null; // table absent on this HBook version
+            }
+            $out[$name] = is_array($rows) ? $rows : [];
+        }
+        if ($can) { $wpdb->suppress_errors($prev); }
+        return $out;
+    }
+
     /** Booking rules. */
     public static function booking_rules() {
         global $wpdb;
@@ -1372,32 +1399,6 @@ class MHA_HBook {
     }
 
     /** Delete a block; refuse if it is linked to a reservation (linked_resa_id>0). */
-    /**
-     * 2.5.0: a sync key may delete only a block it created (comment starts with the sync tag).
-     * HBook deletes by (dates + unit), not by id, so it also refuses when another block with the
-     * same dates and unit exists that is not tagged: deleting would remove that one too.
-     */
-    public static function sync_may_delete_block($id) {
-        global $wpdb;
-        $row = self::blocked_row($id);
-        if (!$row) { return new WP_Error('not_found', 'Block not found.', ['status' => 404]); }
-        $tag = MHA_Auth::SYNC_BLOCK_TAG;
-        if (strpos((string) ($row['comment'] ?? ''), $tag) !== 0) {
-            return new WP_Error('forbidden', 'A sync key may delete only blocks it created.', ['status' => 403]);
-        }
-        $t = self::t('accom_blocked');
-        $twins = $wpdb->get_results($wpdb->prepare(
-            "SELECT id, comment FROM {$t} WHERE id <> %d AND from_date = %s AND to_date = %s AND accom_id = %d AND accom_num = %d",
-            (int) $id, $row['from_date'], $row['to_date'], (int) ($row['accom_id'] ?? 0), (int) ($row['accom_num'] ?? 0)
-        ), ARRAY_A);
-        foreach ((array) $twins as $tw) {
-            if (strpos((string) ($tw['comment'] ?? ''), $tag) !== 0) {
-                return new WP_Error('conflict', 'Another block on the same unit and dates is not a sync block; HBook would delete it too.', ['status' => 409]);
-            }
-        }
-        return true;
-    }
-
     public static function delete_block($id) {
         $row = self::blocked_row($id);
         if (!$row) {

@@ -22,23 +22,17 @@ class MHA_Auth {
     const SCOPE_RANK = ['read' => 1, 'ops-write' => 2, 'admin' => 3];
 
     /**
-     * 2.5.0: `sync` is a side scope for MATOVA Cloud's two-way sync, outside the rank chain.
-     * It may do what `read` does, see guest contact details (include=guest, needed to copy
-     * reservations) and create/delete availability blocks tagged as its own. It may NOT see
-     * raw notes (include=notes), change reservations, payments or guests, or call Comgate.
+     * 2.5.0: `copy` is a read-only side scope for MATOVA Cloud's one-time copy of a resort
+     * (settings, prices, history). Outside the rank chain: it may do what `read` does and see
+     * guest contact details (include=guest), nothing else. No write route of any kind, no raw
+     * notes (include=notes), no admin routes. Jakub 12 Dec: HBook and Cloud never sync.
      */
-    const SCOPE_SYNC = 'sync';
-    const SYNC_GRANTS = ['read', 'blocks-write', 'guest-contact'];
-    const SYNC_BLOCK_TAG = '[matova-cloud]';
+    const SCOPE_COPY = 'copy';
+    const COPY_GRANTS = ['read', 'guest-contact'];
 
     /** Scopes a key may be issued with. */
     public static function valid_scope($scope) {
-        return isset(self::SCOPE_RANK[$scope]) || $scope === self::SCOPE_SYNC;
-    }
-
-    /** True when the current caller holds the sync side scope. */
-    public static function is_sync_caller() {
-        return is_array(self::$ctx) && (self::$ctx['scope'] ?? '') === self::SCOPE_SYNC;
+        return isset(self::SCOPE_RANK[$scope]) || $scope === self::SCOPE_COPY;
     }
 
     /** The authenticated principal for the current request, set by authorize(). */
@@ -98,9 +92,9 @@ class MHA_Auth {
     }
 
     public static function scope_allows($have, $need) {
-        if ($have === self::SCOPE_SYNC) { return in_array($need, self::SYNC_GRANTS, true); }
-        // Capability names below map onto the rank chain for ordinary keys.
-        if ($need === 'blocks-write' || $need === 'guest-contact') { $need = 'ops-write'; }
+        if ($have === self::SCOPE_COPY) { return in_array($need, self::COPY_GRANTS, true); }
+        // Capability name below maps onto the rank chain for ordinary keys.
+        if ($need === 'guest-contact') { $need = 'ops-write'; }
         $h = self::SCOPE_RANK[$have] ?? 0;
         $n = self::SCOPE_RANK[$need] ?? 99;
         return $h >= $n;

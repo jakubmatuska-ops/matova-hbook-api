@@ -20,8 +20,8 @@ the build env**, so all write paths are specified against HBook 2.2.1 source but
 | Reservations — notes | `POST /reservations/{id}/notes` | `update_resa_comment()` | ops-write | PARTIAL | Gate default `off`; untested vs live HBook. |
 | Reservations — history | (included in events/audit) | `hb_resa_logs` read; `mha_events` outbox | read | PARTIAL | No dedicated `/reservations/{id}/history` route in §6; history is surfaced via `GET /events?since` (outbox) and `mha_audit`. Dedicated per-reservation log route not yet specified. |
 | Availability — read | `GET /availability` | `get_unavailable_accom_num_per_date()` / `get_available_accom_occupancy_quantity_per_dates()` | read | COMPLETE | |
-| Blocks — create | `POST /blocked` | `add_blocked_accom()` (fires `hb_blocked_accom_updated`) | ops-write, or `sync` (comment tagged `[matova-cloud]`) | PARTIAL | Gate default `off`; untested vs live HBook. |
-| Blocks — release | `DELETE /blocked/{id}` | delete block | ops-write, or `sync` for its own tagged blocks only | PARTIAL | Gate default `off`; **refuses when `linked_resa_id > 0`** (reservation-owned); untested vs live HBook. |
+| Blocks — create | `POST /blocked` | `add_blocked_accom()` (fires `hb_blocked_accom_updated`) | ops-write | PARTIAL | Gate default `off`; untested vs live HBook. |
+| Blocks — release | `DELETE /blocked/{id}` | delete block | ops-write | PARTIAL | Gate default `off`; **refuses when `linked_resa_id > 0`** (reservation-owned); untested vs live HBook. |
 | Pricing — quote | `GET /pricing/quote` | `HbPriceCalc::get_price()` | read | COMPLETE | Read-only use of the price engine. |
 | Guests — read | `GET /guests/{id}` | `$wpdb` on `hb_customers` | read | COMPLETE | `info` JSON flattened. |
 | Guests — update | `PATCH /guests/{id}` | `update_customer*` on `hb_customers.info` | ops-write | PARTIAL | Gate default `off`; untested vs live HBook. |

@@ -70,7 +70,7 @@ class MHA_Guests_Controller extends MHA_Controller {
         return is_array($ctx) && MHA_Auth::scope_allows($ctx['scope'] ?? '', 'guest-contact');
     }
 
-    /** Raw guest form data and staff comments (include=notes): ops-write or above, never sync. */
+    /** Raw guest form data and staff comments (include=notes): ops-write or above, never copy. */
     public static function caller_may_see_notes() {
         $ctx = MHA_Auth::context();
         return is_array($ctx) && MHA_Auth::scope_allows($ctx['scope'] ?? '', 'ops-write');

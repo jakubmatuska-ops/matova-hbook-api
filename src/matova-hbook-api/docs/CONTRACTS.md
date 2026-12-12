@@ -13,10 +13,7 @@ HTTP status mirrors the error class (401/400/404/409/429/502/503). `request_id` 
 - Transport: HTTP `Authorization: Bearer <key>` **only**. Query-string keys are rejected (no `?api_key=`). TLS assumed.
 - Keys are **per consumer × per resort × scope**. Stored server-side as salted SHA-256 **hashes** in option `mha_keys` (raw key never stored). Record: `{ id, label, consumer, scope, hash, created, last_used, active }`. Compare with `hash_equals` (constant-time) by iterating active records; reject if none match.
 - Scopes: `read` (all GET), `ops-write` (status, note, block, payment, guest update), `admin` (everything incl. create/modify reservation). A write route requires its scope; a read key on a write route → 403 `forbidden`.
-- Side scope `sync` (2.5.0, MATOVA Cloud two-way sync), outside the ladder:
-  - may: everything `read` may; `include=guest` contact details; `POST /blocked` (the comment is always prefixed `[matova-cloud]`); `DELETE /blocked/{id}` only for a block carrying that tag.
-  - refused: `include=notes`; every other write; admin routes; Comgate.
-  - Delete guard: HBook deletes blocks by unit + dates, not by id. So a sync delete is refused (409 `conflict`) when an untagged block with the same unit and dates exists, because it would go too.
+- Side scope `copy` (2.5.0) is for MATOVA Cloud's one-time copy and sits outside the ladder. It is read-only: everything `read` may, plus `include=guest` contact details. Refused: `include=notes`, every write route, admin routes. Price set-up as stored: `GET /pricing/tables` (read).
 - Rotation/revocation: multiple active keys per consumer allowed (overlap window); setting `active:false` revokes immediately. A WP-CLI/admin helper issues a key (returns raw once, stores hash).
 - Optional: accept a WordPress Application Password (manage_options) mapped to `admin` scope for human/admin tooling.
 - Rate limit: per key id, token-bucket in a transient, default 120/min (config `MHA_RATE_PER_MIN`), `429` + `Retry-After` on exceed. 0 disables.

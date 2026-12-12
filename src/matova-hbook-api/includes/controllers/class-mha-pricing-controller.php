@@ -16,6 +16,19 @@ class MHA_Pricing_Controller extends MHA_Controller {
             'callback'            => [$this, 'quote'],
             'permission_callback' => MHA_Auth::require_scope('read'),
         ]);
+        // 2.5.0: HBook's price set-up as stored (seasons, rates, discounts, fees, coupons and their
+        // links), for MATOVA Cloud's one-time copy. No guest data lives in these tables.
+        register_rest_route($this->ns(), '/pricing/tables', [
+            'methods'             => 'GET',
+            'callback'            => [$this, 'tables'],
+            'permission_callback' => MHA_Auth::require_scope('read'),
+        ]);
+    }
+
+    public function tables(WP_REST_Request $req) {
+        return $this->wrap(function () {
+            return ['tables' => MHA_HBook::pricing_tables()];
+        });
     }
 
     public function quote(WP_REST_Request $req) {

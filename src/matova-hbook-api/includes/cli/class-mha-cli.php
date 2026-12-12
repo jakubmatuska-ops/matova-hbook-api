@@ -70,7 +70,7 @@ class MHA_CLI {
             return;
         }
         if (!MHA_Auth::valid_scope($scope)) {
-            WP_CLI::error('Unknown scope "' . $scope . '". Valid: ' . implode(', ', array_keys(MHA_Auth::SCOPE_RANK)) . ', ' . MHA_Auth::SCOPE_SYNC . '.');
+            WP_CLI::error('Unknown scope "' . $scope . '". Valid: ' . implode(', ', array_keys(MHA_Auth::SCOPE_RANK)) . ', ' . MHA_Auth::SCOPE_COPY . '.');
             return;
         }
         if (!array_key_exists($resort, MHA_Config::all_resorts())) {
