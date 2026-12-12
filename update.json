@@ -28,11 +28,12 @@
         "signature": "rqO4VBJ5iR4CDi91XoARsxguECMZjeT060+hnEC6XU4E12NC6T94DOiG1s3S1eyYnhf1W5dDpSS2ozsEPvAtBQ=="
       },
       "started_at": "2026-12-12T06:48:29.219Z",
-      "stage": 1,
-      "phase": "soak",
-      "phase_at": "2026-12-12T09:20:09.487Z",
+      "stage": 2,
+      "phase": "assign",
+      "phase_at": "2026-12-12T10:27:10.725Z",
       "verified": {
-        "borny": "2026-12-12T09:03:31.587Z"
+        "borny": "2026-12-12T09:03:31.587Z",
+        "passage": "2026-12-12T10:27:10.725Z"
       },
       "baseline": {
         "borny": {
