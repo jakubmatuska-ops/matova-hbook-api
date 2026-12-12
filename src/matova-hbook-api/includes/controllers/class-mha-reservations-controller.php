@@ -85,24 +85,27 @@ class MHA_Reservations_Controller extends MHA_Controller {
     /**
      * Parse the `include` query param (CHANGE 2 PII gating). Comma-separated;
      * recognised tokens: `guest` (customer PII + special_requests),
-     * `guest_name` (customer first_name/last_name only; 2.4.1) and
+     * `guest_name` (customer first_name/last_name only; 2.4.1),
+     * `notes` (raw additional_info + admin_comment; 2.4.2) and
      * `payments` (full payments_logs array). Default: none.
      */
     private function parse_include(WP_REST_Request $req) {
         $raw = $req->get_param('include');
-        $set = ['guest' => false, 'guest_name' => false, 'payments' => false, 'list' => [], 'pii' => false, 'pii_fields' => []];
+        $set = ['guest' => false, 'guest_name' => false, 'notes' => false, 'payments' => false, 'list' => [], 'pii' => false, 'pii_fields' => []];
         if (!is_string($raw) || $raw === '') { return $set; }
         foreach (explode(',', $raw) as $tok) {
             $tok = trim(strtolower($tok));
             if ($tok === 'guest')    { $set['guest'] = true;    $set['list'][] = 'guest'; }
             if ($tok === 'guest_name') { $set['guest_name'] = true; $set['list'][] = 'guest_name'; }
+            if ($tok === 'notes')    { $set['notes'] = true;    $set['list'][] = 'notes'; }
             if ($tok === 'payments') { $set['payments'] = true; $set['list'][] = 'payments'; }
         }
         // Audit trail: which customer fields this response carries (guest wins).
-        $set['pii'] = $set['guest'] || $set['guest_name'];
+        $set['pii'] = $set['guest'] || $set['guest_name'] || $set['notes'];
         $set['pii_fields'] = $set['guest']
             ? ['first_name', 'last_name', 'email', 'phone', 'special_requests']
             : ($set['guest_name'] ? ['first_name', 'last_name'] : []);
+        if ($set['notes']) { $set['pii_fields'][] = 'additional_info'; $set['pii_fields'][] = 'admin_comment'; }
         return $set;
     }
 
@@ -124,7 +127,7 @@ class MHA_Reservations_Controller extends MHA_Controller {
 
             $inc = $this->parse_include($req);
             $rows = MHA_HBook::reservations_in_window($from, $to, $status, $updated_since, $limit, $offset);
-            foreach ($rows as &$r) { $r = MHA_HBook::enrich_reservation($r, $inc['guest'], $inc['payments'], $inc['guest_name']); }
+            foreach ($rows as &$r) { $r = MHA_HBook::redact_notes(MHA_HBook::enrich_reservation($r, $inc['guest'], $inc['payments'], $inc['guest_name']), $inc['notes']); }
             unset($r);
 
             $data = [
@@ -148,7 +151,15 @@ class MHA_Reservations_Controller extends MHA_Controller {
             if (is_wp_error($q)) { return $q; }
             list($limit, ) = MHA_Request::pagination($req);
             $rows = MHA_HBook::search($q, $limit);
-            return ['reservations' => $rows, 'count' => count($rows), 'q' => $q];
+            $inc = $this->parse_include($req);
+            foreach ($rows as &$r) { $r = MHA_HBook::redact_notes($r, $inc['notes']); }
+            unset($r);
+            $notes_fields = $inc['notes'] ? ['additional_info', 'admin_comment'] : [];
+            return MHA_Response::ok(['reservations' => $rows, 'count' => count($rows), 'q' => $q], $this->resort_id(), 200, [
+                'include'      => $inc['notes'] ? ['notes'] : [],
+                'pii_included' => $inc['notes'],
+                'pii_fields'   => $notes_fields,
+            ]);
         });
     }
 
@@ -160,7 +171,7 @@ class MHA_Reservations_Controller extends MHA_Controller {
                 return new WP_Error('not_found', 'Reservation not found.', ['status' => 404]);
             }
             $inc = $this->parse_include($req);
-            $resa = MHA_HBook::enrich_reservation($resa, $inc['guest'], $inc['payments'], $inc['guest_name']);
+            $resa = MHA_HBook::redact_notes(MHA_HBook::enrich_reservation($resa, $inc['guest'], $inc['payments'], $inc['guest_name']), $inc['notes']);
             return MHA_Response::ok($resa, $this->resort_id(), 200, [
                 'include'      => $inc['list'],
                 'pii_included' => $inc['pii'],

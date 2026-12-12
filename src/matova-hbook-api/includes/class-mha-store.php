@@ -281,11 +281,25 @@ class MHA_Store {
         foreach ($rows as &$r) {
             $r['id'] = (int) $r['id'];
             $r['cursor'] = (int) $r['cursor'];
-            $r['payload'] = $r['payload_json'] !== null ? json_decode($r['payload_json'], true) : null;
+            $payload = $r['payload_json'] !== null ? json_decode($r['payload_json'], true) : null;
+            // Also covers events stored before 2.4.2 with the full HBook info array.
+            $r['payload'] = self::safe_event_payload($r['type'] ?? '', $payload);
             unset($r['payload_json']);
         }
         unset($r);
         return $rows;
+    }
+
+    /**
+     * HBOOK-API-01 (2.4.2): `reservation.created` carries HBook's whole resa info
+     * array (additional_info, admin_comment, customer fields). /events is read
+     * scope, so keep only booking facts; never guest form data, notes or contact.
+     */
+    public static function safe_event_payload($type, $payload) {
+        if ($type !== 'reservation.created' || !is_array($payload)) { return $payload; }
+        $keep = ['id', 'value', 'check_in', 'check_out', 'accom_id', 'accom_num', 'adults', 'children',
+                 'status', 'price', 'currency', 'origin', 'alphanum_id', 'uid', 'lang', 'parent_id', 'received_on'];
+        return array_intersect_key($payload, array_flip($keep));
     }
 
     /** Max event id currently stored (for /meta last-event-id). */
@@ -315,7 +329,7 @@ class MHA_Store {
         // hb_reservations_updated fires straight after for cursor movement.
         add_action('hb_create_reservation', function ($resa_info = null) {
             $payload = is_array($resa_info) ? $resa_info : ['value' => $resa_info];
-            MHA_Store::emit_hook('reservation.created', 'reservation', null, $payload);
+            MHA_Store::emit_hook('reservation.created', 'reservation', null, MHA_Store::safe_event_payload('reservation.created', $payload));
         }, 10, 1);
 
         // No-arg storm hook — debounce to a single event per request.

@@ -71,6 +71,10 @@ class MHA_Operations_Controller extends MHA_Controller {
                 if ($r['check_out'] === $date) { $departures[] = $r; }
             }
 
+            // HBOOK-API-01: /day never carries raw guest form data or staff notes.
+            $strip = function (array $list) { return array_map(function ($r) { return MHA_HBook::redact_notes($r, false); }, $list); };
+            $arrivals = $strip($arrivals); $departures = $strip($departures); $in_house = $strip($in_house);
+
             return [
                 'date'       => $date,
                 'arrivals'   => $arrivals,
