@@ -6,7 +6,14 @@
   "requires_php": "7.4",
   "changelog": "fix(retention): testguard log without addresses; audit/idempotency purge (ships off) (#7)\n\nS&P decisions of 18 Dec 2026:\n- testguard record(): mail entries keep time, kind, sha256 of each recipient\n  domain, and the subject only when it is the plugin's own probe subject\n  (otherwise a fixed label). Cap 50 kept.\n- Daily WP-cron purge: wp_mha_audit rows older than 365 days, wp_mha_idempotency\n  rows older than 48 h, batched by id. Runs only when option\n  mha_retention_purge === 'on' (default off). Deactivation clears the event.\n- README notes the GDPR-erasure gap for audit before/after.\n\nTests: new areas retention (14) and testguard-log (7); 328/328 pass on PHP 8.2.\n\nCo-authored-by: Jakub Matuška <jakubmatuska@MacBook-Pro-2.local>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\n",
   "rollout": {
-    "by_site": {},
+    "by_site": {
+      "chatkyborny.cz": {
+        "version": "2.4.2",
+        "download_url": "https://github.com/jakubmatuska-ops/matova-hbook-api/releases/download/v2.4.2/matova-hbook-api.zip",
+        "sha256": "530754e080869183c427d3c0d07fd99a7b166519e254ac02f5dd49a1adf9ce89",
+        "signature": "PagxL6gFZTwO7Uh1Az/YDZEJSmMcu0I1abhoOYHoT9yJvUz4X0wY3AmnQyna9wRS4HwpK9hG9uBHUSjdVirqCQ=="
+      }
+    },
     "candidate": {
       "release": {
         "version": "2.4.2",
@@ -16,8 +23,8 @@
       },
       "started_at": "2026-12-18T14:11:04.765Z",
       "stage": 0,
-      "phase": "assign",
-      "phase_at": "2026-12-18T14:11:04.765Z",
+      "phase": "update",
+      "phase_at": "2026-12-18T14:11:25.864Z",
       "verified": {},
       "baseline": {},
       "strikes": 0,
