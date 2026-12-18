@@ -4,67 +4,25 @@
   "requires": "5.8",
   "tested": "6.7",
   "requires_php": "7.4",
-  "changelog": "include=guest_name: name-only customer for reservations (2.4.1) (#2)\n\n* include=guest_name: name-only customer for reservations (2.4.1)\n\nAdds an include token that returns customer {id, first_name, last_name}\nwithout email, phone or special_requests, for clients (JARVIS) that need a\nname but never contact details. read scope as before. meta.pii_included is\ntrue for guest or guest_name; new meta.pii_fields lists exactly which\ncustomer fields the response carries. guest + guest_name: full guest wins.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* parse_include: pii and pii_fields set on the no-include path too\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* docs: meta.pii_fields in COMPAT_MATRIX\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Jakub Matuška <jakubmatuska@MacBook-Pro-2.local>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\n",
+  "changelog": "fix(retention): testguard log without addresses; audit/idempotency purge (ships off) (#7)\n\nS&P decisions of 18 Dec 2026:\n- testguard record(): mail entries keep time, kind, sha256 of each recipient\n  domain, and the subject only when it is the plugin's own probe subject\n  (otherwise a fixed label). Cap 50 kept.\n- Daily WP-cron purge: wp_mha_audit rows older than 365 days, wp_mha_idempotency\n  rows older than 48 h, batched by id. Runs only when option\n  mha_retention_purge === 'on' (default off). Deactivation clears the event.\n- README notes the GDPR-erasure gap for audit before/after.\n\nTests: new areas retention (14) and testguard-log (7); 328/328 pass on PHP 8.2.\n\nCo-authored-by: Jakub Matuška <jakubmatuska@MacBook-Pro-2.local>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\n",
   "rollout": {
     "by_site": {},
     "candidate": {
       "release": {
-        "version": "2.4.1",
-        "download_url": "https://github.com/jakubmatuska-ops/matova-hbook-api/releases/download/v2.4.1/matova-hbook-api.zip",
-        "sha256": "ab35d144e7b88787a9fb56ce2b11710f17e210d427405dfec14321edac4ac973",
-        "signature": "rqO4VBJ5iR4CDi91XoARsxguECMZjeT060+hnEC6XU4E12NC6T94DOiG1s3S1eyYnhf1W5dDpSS2ozsEPvAtBQ=="
+        "version": "2.4.2",
+        "download_url": "https://github.com/jakubmatuska-ops/matova-hbook-api/releases/download/v2.4.2/matova-hbook-api.zip",
+        "sha256": "530754e080869183c427d3c0d07fd99a7b166519e254ac02f5dd49a1adf9ce89",
+        "signature": "PagxL6gFZTwO7Uh1Az/YDZEJSmMcu0I1abhoOYHoT9yJvUz4X0wY3AmnQyna9wRS4HwpK9hG9uBHUSjdVirqCQ=="
       },
-      "started_at": "2026-12-12T06:48:29.219Z",
-      "stage": 4,
-      "phase": "done",
-      "phase_at": "2026-12-12T12:41:35.738Z",
-      "verified": {
-        "borny": "2026-12-12T09:03:31.587Z",
-        "passage": "2026-12-12T10:27:10.725Z",
-        "srdicko": "2026-12-12T11:51:09.546Z",
-        "slunicko": "2026-12-12T12:41:35.738Z"
-      },
-      "baseline": {
-        "borny": {
-          "status": "live",
-          "note": "live",
-          "block": "live",
-          "payment": "live",
-          "guest": "live",
-          "create": "live",
-          "modify": "live"
-        },
-        "passage": {
-          "status": "live",
-          "note": "live",
-          "block": "live",
-          "payment": "live",
-          "guest": "live",
-          "create": "live",
-          "modify": "live"
-        },
-        "srdicko": {
-          "status": "live",
-          "note": "live",
-          "block": "live",
-          "payment": "live",
-          "guest": "live",
-          "create": "live",
-          "modify": "live"
-        },
-        "slunicko": {
-          "status": "live",
-          "note": "live",
-          "block": "live",
-          "payment": "live",
-          "guest": "live",
-          "create": "live",
-          "modify": "live"
-        }
-      },
+      "started_at": "2026-12-18T14:11:04.765Z",
+      "stage": 0,
+      "phase": "assign",
+      "phase_at": "2026-12-18T14:11:04.765Z",
+      "verified": {},
+      "baseline": {},
       "strikes": 0,
       "halted": null,
-      "done_at": "2026-12-12T12:50:02.715Z",
+      "done_at": null,
       "note": null
     },
     "default": {
