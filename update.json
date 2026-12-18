@@ -40,13 +40,14 @@
         "signature": "PagxL6gFZTwO7Uh1Az/YDZEJSmMcu0I1abhoOYHoT9yJvUz4X0wY3AmnQyna9wRS4HwpK9hG9uBHUSjdVirqCQ=="
       },
       "started_at": "2026-12-18T14:11:04.765Z",
-      "stage": 3,
-      "phase": "soak",
-      "phase_at": "2026-12-18T19:26:11.451Z",
+      "stage": 4,
+      "phase": "assign",
+      "phase_at": "2026-12-18T20:00:43.004Z",
       "verified": {
         "borny": "2026-12-18T16:27:18.037Z",
         "passage": "2026-12-18T17:51:48.727Z",
-        "srdicko": "2026-12-18T19:08:53.999Z"
+        "srdicko": "2026-12-18T19:08:53.999Z",
+        "slunicko": "2026-12-18T20:00:43.004Z"
       },
       "baseline": {
         "borny": {
