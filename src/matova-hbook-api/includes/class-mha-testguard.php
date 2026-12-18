@@ -183,13 +183,41 @@ class MHA_TestGuard {
         ], MHA_Config::resort_id());
     }
 
+    /** Subjects the plugin itself sends; only these are logged verbatim. */
+    const KNOWN_SUBJECTS = ['MHA isolation probe'];
+    const WITHHELD_SUBJECT = 'mail (subject withheld)';
+
+    /**
+     * Ring-buffer one blocked side effect (cap 50).
+     * Mail (S&P 18 Dec 2026): never the recipient addresses and never a subject that
+     * may carry a guest name. Stored: time, kind, a sha256 of each recipient's domain,
+     * and the subject only when it is one of the plugin's own fixed probe subjects.
+     * HTTP: the blocked host and method (no guest data).
+     */
     private static function record($kind, $target, $detail) {
         $opt = ($kind === 'mail') ? self::CNT_MAIL : self::CNT_HTTP;
         update_option($opt, (int) get_option($opt, 0) + 1, false);
+        if ($kind === 'mail') {
+            $target = self::recipient_domain_hashes($target);
+            $detail = in_array((string) $detail, self::KNOWN_SUBJECTS, true) ? (string) $detail : self::WITHHELD_SUBJECT;
+        }
         $log = get_option(self::LOG, []);
         if (!is_array($log)) { $log = []; }
         array_unshift($log, ['at' => gmdate('c'), 'kind' => $kind, 'target' => $target, 'detail' => $detail]);
         update_option(self::LOG, array_slice($log, 0, 50), false);
+    }
+
+    /** "a@x.cz, B <b@Y.cz>" -> ['sha256:<hex of x.cz>', 'sha256:<hex of y.cz>']; never the addresses. */
+    public static function recipient_domain_hashes($to) {
+        $out = [];
+        foreach (preg_split('/[,;]/', (string) $to) as $one) {
+            $at = strrpos($one, '@');
+            if ($at === false) { continue; }
+            $domain = strtolower(trim(substr($one, $at + 1), " \t\r\n>"));
+            if ($domain === '') { continue; }
+            $out[] = 'sha256:' . hash('sha256', $domain);
+        }
+        return array_values(array_unique($out));
     }
 
     public static function rest_status() {

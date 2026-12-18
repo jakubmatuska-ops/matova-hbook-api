@@ -41,6 +41,12 @@ class MHA_Plugin {
             add_action('admin_init', ['MHA_Store', 'ensure_installed']);
         }
 
+        // Data retention (S&P 18 Dec 2026): a daily WP-cron event purges audit rows
+        // older than 365 days and idempotency rows older than 48 h. The purge itself
+        // is a no-op unless option mha_retention_purge === 'on' (ships off).
+        add_action(MHA_Store::RETENTION_HOOK, ['MHA_Store', 'retention_purge']);
+        add_action('init', ['MHA_Store', 'schedule_retention']);
+
         // Register REST routes once the REST API is initializing.
         add_action('rest_api_init', [$this, 'register_routes']);
     }

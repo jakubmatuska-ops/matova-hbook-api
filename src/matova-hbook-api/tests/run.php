@@ -792,6 +792,91 @@ area('inventory-lock');
 
 delete_option('mha_write_mode');
 
+/* ================================================================ RETENTION */
+
+area('retention');
+
+(function () {
+    global $wpdb;
+    $old = gmdate('Y-m-d H:i:s', time() - 400 * 86400);
+    $recent = gmdate('Y-m-d H:i:s', time() - 10 * 86400);
+    $wpdb->query("DELETE FROM wp_mha_audit");
+    $wpdb->query("DELETE FROM wp_mha_idempotency");
+    MHA_Store::audit(['request_id' => 'old-1', 'created' => $old, 'before_json' => ['g' => 1]]);
+    MHA_Store::audit(['request_id' => 'old-2', 'created' => $old]);
+    MHA_Store::audit(['request_id' => 'new-1', 'created' => $recent]);
+    $wpdb->insert('wp_mha_idempotency', ['key_hash' => str_repeat('a', 64), 'route' => 'POST /x', 'resort_id' => 'srdicko',
+        'request_sha' => str_repeat('b', 64), 'response_json' => '{}', 'http_status' => 200,
+        'created' => gmdate('Y-m-d H:i:s', time() - 49 * 3600)]);
+    $wpdb->insert('wp_mha_idempotency', ['key_hash' => str_repeat('c', 64), 'route' => 'POST /x', 'resort_id' => 'srdicko',
+        'request_sha' => str_repeat('d', 64), 'response_json' => '{}', 'http_status' => 200,
+        'created' => gmdate('Y-m-d H:i:s', time() - 47 * 3600)]);
+
+    // Ships off: no option -> nothing deleted.
+    delete_option(MHA_Store::RETENTION_OPT);
+    $r = MHA_Store::retention_purge();
+    ok($r['enabled'] === false && $r['audit'] === 0 && $r['idempotency'] === 0, 'purge is a no-op while retention is off (default)');
+    eq(3, (int) $wpdb->get_var("SELECT COUNT(*) FROM wp_mha_audit"), 'off: audit rows untouched');
+    eq(2, (int) $wpdb->get_var("SELECT COUNT(*) FROM wp_mha_idempotency"), 'off: idempotency rows untouched');
+    update_option(MHA_Store::RETENTION_OPT, '1');
+    eq(0, MHA_Store::retention_purge()['audit'], 'only the exact value "on" enables the purge');
+
+    // On: only rows past the window go.
+    update_option(MHA_Store::RETENTION_OPT, 'on');
+    $r = MHA_Store::retention_purge();
+    eq(2, $r['audit'], 'on: audit rows older than 365 days are deleted');
+    eq(1, $r['idempotency'], 'on: idempotency rows older than 48 h are deleted');
+    eq(['new-1'], array_column($wpdb->get_results("SELECT request_id FROM wp_mha_audit", ARRAY_A), 'request_id'), 'on: recent audit row is kept');
+    eq(str_repeat('c', 64), $wpdb->get_var("SELECT key_hash FROM wp_mha_idempotency"), 'on: idempotency row inside 48 h is kept');
+    eq(0, MHA_Store::retention_purge()['audit'], 'a second run deletes nothing more');
+
+    // Batching: more than one batch of old rows is purged across batches.
+    for ($i = 0; $i < MHA_Store::PURGE_BATCH + 7; $i++) {
+        $wpdb->insert('wp_mha_audit', ['created' => $old, 'request_id' => 'b' . $i, 'http_status' => 0]);
+    }
+    eq(MHA_Store::PURGE_BATCH + 7, MHA_Store::retention_purge()['audit'], 'purge works through several batches');
+    delete_option(MHA_Store::RETENTION_OPT);
+
+    // Daily cron is wired and scheduled once.
+    $GLOBALS['__cron'] = [];
+    do_action('init');
+    $ev = isset($GLOBALS['__cron'][MHA_Store::RETENTION_HOOK]) ? $GLOBALS['__cron'][MHA_Store::RETENTION_HOOK] : null;
+    ok($ev && $ev['recurrence'] === 'daily', 'init schedules the daily retention event');
+    $ts = $ev ? $ev['ts'] : 0;
+    MHA_Store::schedule_retention();
+    eq($ts, $GLOBALS['__cron'][MHA_Store::RETENTION_HOOK]['ts'], 'scheduling is idempotent');
+    $hooked = array_filter((array) ($GLOBALS['__actions'][MHA_Store::RETENTION_HOOK] ?? []), function ($e) {
+        return $e['cb'] === ['MHA_Store', 'retention_purge'];
+    });
+    ok(count($hooked) === 1, 'the retention event runs MHA_Store::retention_purge');
+    foreach ((array) ($GLOBALS['__deactivation'] ?? []) as $cb) { call_user_func($cb); }
+    ok(!isset($GLOBALS['__cron'][MHA_Store::RETENTION_HOOK]), 'deactivation clears the retention event');
+})();
+
+area('testguard-log');
+
+(function () {
+    update_option('mha_test_isolation', 'on');
+    delete_option('mha_testguard_log');
+    MHA_TestGuard::boot();
+    $ret = apply_filters('pre_wp_mail', null, ['to' => ['Jana Novakova <jana.novakova@Guest-Mail.cz>', 'x@example.org'],
+        'subject' => 'Potvrzení rezervace – Jana Nováková']);
+    ok($ret === false, 'mail is still blocked under isolation');
+    apply_filters('pre_wp_mail', null, ['to' => 'isolation-probe@example.invalid', 'subject' => 'MHA isolation probe']);
+    $log = get_option('mha_testguard_log');
+    $dump = json_encode($log, JSON_UNESCAPED_UNICODE);
+    ok(strpos($dump, '@') === false && stripos($dump, 'novakova') === false && stripos($dump, 'Nováková') === false,
+        'testguard log holds no address and no guest name');
+    eq(['sha256:' . hash('sha256', 'guest-mail.cz'), 'sha256:' . hash('sha256', 'example.org')], $log[1]['target'],
+        'recipients are stored as sha256 of the lower-cased domain');
+    eq('mail (subject withheld)', $log[1]['detail'], 'a guest-facing subject is replaced by a fixed label');
+    eq('MHA isolation probe', $log[0]['detail'], 'the plugin\'s own probe subject is kept');
+    ok(isset($log[0]['at']) && $log[0]['kind'] === 'mail', 'entry keeps time and kind');
+    for ($i = 0; $i < 60; $i++) { apply_filters('pre_wp_mail', null, ['to' => 'a@b.cz', 'subject' => 's']); }
+    eq(50, count(get_option('mha_testguard_log')), 'log stays capped at 50 entries');
+    update_option('mha_test_isolation', 'off');
+})();
+
 echo "\n";
 echo str_repeat('=', 64) . "\n";
 echo "RESULTS BY AREA\n";
@@ -822,7 +907,7 @@ echo "\n[staged rollout — release selection]\n";
 })();
 
 echo str_repeat('-', 64) . "\n";
-$total = $GLOBALS['__pass'] + $GLOBALS['__fail'];
+$total =$GLOBALS['__pass'] + $GLOBALS['__fail'];
 printf("  TOTAL assertions: %d   PASS: %d   FAIL: %d\n", $total, $GLOBALS['__pass'], $GLOBALS['__fail']);
 echo str_repeat('=', 64) . "\n";
 

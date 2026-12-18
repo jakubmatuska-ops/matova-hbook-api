@@ -47,6 +47,9 @@ if (defined('WP_CLI') && WP_CLI) {
 }
 
 register_activation_hook(__FILE__, ['MHA_Store', 'install']);
+register_deactivation_hook(__FILE__, function () {
+    if (function_exists('wp_clear_scheduled_hook')) { wp_clear_scheduled_hook(MHA_Store::RETENTION_HOOK); }
+});
 
 add_action('plugins_loaded', function () {
     // Boot late so HBook (and its globals) are available for the adapter + outbox hooks.
