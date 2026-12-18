@@ -23,10 +23,20 @@
       },
       "started_at": "2026-12-18T14:11:04.765Z",
       "stage": 0,
-      "phase": "update",
-      "phase_at": "2026-12-18T14:11:25.864Z",
+      "phase": "soak",
+      "phase_at": "2026-12-18T14:19:45.869Z",
       "verified": {},
-      "baseline": {},
+      "baseline": {
+        "borny": {
+          "status": "live",
+          "note": "live",
+          "block": "live",
+          "payment": "live",
+          "guest": "live",
+          "create": "live",
+          "modify": "live"
+        }
+      },
       "strikes": 0,
       "halted": null,
       "done_at": null,
