@@ -115,6 +115,12 @@ function register_rest_route($ns, $route, $args) {
     return true;
 }
 function register_activation_hook($file, $cb) { $GLOBALS['__activation'][] = $cb; return true; }
+function register_deactivation_hook($file, $cb) { $GLOBALS['__deactivation'][] = $cb; return true; }
+// WP-cron stubs (retention schedule).
+$GLOBALS['__cron'] = []; // hook => ['ts'=>int,'recurrence'=>string]
+function wp_next_scheduled($hook, $args = []) { return isset($GLOBALS['__cron'][$hook]) ? $GLOBALS['__cron'][$hook]['ts'] : false; }
+function wp_schedule_event($ts, $recurrence, $hook, $args = []) { $GLOBALS['__cron'][$hook] = ['ts' => (int) $ts, 'recurrence' => $recurrence]; return true; }
+function wp_clear_scheduled_hook($hook, $args = []) { $n = isset($GLOBALS['__cron'][$hook]) ? 1 : 0; unset($GLOBALS['__cron'][$hook]); return $n; }
 function __return_true() { return true; }
 
 /* ------------------------------------------------------------ misc WP funcs */

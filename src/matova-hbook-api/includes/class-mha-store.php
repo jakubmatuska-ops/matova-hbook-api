@@ -228,6 +228,58 @@ class MHA_Store {
         return (int) $wpdb->insert_id;
     }
 
+    /* ------------------------------------------------------------ retention */
+
+    /** Retention switch. Purges run only when this option is exactly 'on' (default: off). */
+    const RETENTION_OPT  = 'mha_retention_purge';
+    const RETENTION_HOOK = 'mha_retention_daily';
+    const AUDIT_KEEP_DAYS = 365;
+    const IDEM_KEEP_HOURS = 48;
+    const PURGE_BATCH = 500;
+    const PURGE_MAX_BATCHES = 20;
+
+    public static function retention_on() {
+        return get_option(self::RETENTION_OPT) === 'on';
+    }
+
+    /** Ensure the daily retention event is scheduled (cheap read on the normal path). */
+    public static function schedule_retention() {
+        if (!function_exists('wp_next_scheduled') || !function_exists('wp_schedule_event')) { return; }
+        if (!wp_next_scheduled(self::RETENTION_HOOK)) {
+            wp_schedule_event(time() + 3600, 'daily', self::RETENTION_HOOK);
+        }
+    }
+
+    /**
+     * Daily cron target. Does nothing unless retention is switched on.
+     * Deletes audit rows older than 365 days and idempotency rows older than 48 h,
+     * in id batches (portable: no DELETE ... LIMIT, no LIMIT inside IN subqueries).
+     * Returns the number of rows deleted per table.
+     */
+    public static function retention_purge($now = null) {
+        $out = ['enabled' => self::retention_on(), 'audit' => 0, 'idempotency' => 0];
+        if (!$out['enabled']) { return $out; }
+        $now = $now === null ? time() : (int) $now;
+        $out['audit'] = self::purge_older(self::table_audit(), gmdate('Y-m-d H:i:s', $now - self::AUDIT_KEEP_DAYS * 86400));
+        $out['idempotency'] = self::purge_older(self::table_idempotency(), gmdate('Y-m-d H:i:s', $now - self::IDEM_KEEP_HOURS * 3600));
+        return $out;
+    }
+
+    private static function purge_older($table, $cutoff) {
+        global $wpdb;
+        $deleted = 0;
+        for ($i = 0; $i < self::PURGE_MAX_BATCHES; $i++) {
+            $rows = $wpdb->get_results($wpdb->prepare(
+                "SELECT id FROM {$table} WHERE created < %s ORDER BY id ASC LIMIT %d", $cutoff, self::PURGE_BATCH
+            ), ARRAY_A);
+            if (empty($rows)) { break; }
+            $ids = implode(',', array_map('intval', array_column($rows, 'id')));
+            $deleted += (int) $wpdb->query("DELETE FROM {$table} WHERE id IN ({$ids})");
+            if (count($rows) < self::PURGE_BATCH) { break; }
+        }
+        return $deleted;
+    }
+
     private static function as_json($v) {
         if ($v === null) { return null; }
         if (is_string($v)) { return $v; }
