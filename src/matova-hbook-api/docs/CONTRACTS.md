@@ -68,3 +68,22 @@ Status set: `pending, new, confirmed, waiting_payment, cancelled, multi_resa_pen
 
 ## 10. Tests
 Stub WP (`$wpdb`, `add_action/apply_filters`, `WP_REST_Request/Response`, `WP_Error`, `get_option`, transients) + a SQLite DB seeded with fixtures mirroring the §8 tables. Cover: auth (constant-time match, scope enforcement, query-string key rejected, unknown/revoked key rejected, rate limit), envelope shape, idempotency (replay returns same, conflicting body → 409), request validation, read controllers' SQL/shaping against fixtures, write controllers in `dry_run` (native method NOT called, audit written). Mutations run only against the SQLite fixture, never live.
+
+## MATOVA Cloud → HBook record-only pull (2.6.0, CLD-572)
+- The site pulls its own website bookings from MATOVA Cloud; Cloud never calls HBook. See `includes/class-mha-cloud-pull.php`.
+- **Off unless both hold:**
+  - wp-config defines `MATOVA_CLOUD_FEED_URL` (https) and `MATOVA_CLOUD_FEED_KEY`;
+  - `mha_write_mode['cloud_pull']` is explicitly `dry_run` or `live` (the `default` mode never applies).
+- **Record-only:**
+  - status confirmed, origin `matova-cloud`, no payment;
+  - the HBook customer gets the name only, so HBook can never e-mail the guest. E-mail and phone are never read or stored in HBook; the comment says "Kontakt v MATOVA Cloud" (S&P MED).
+  - Alert reasons are fixed strings with an error code, never upstream text.
+  - A refused name change does not block a cancellation. A later version retries it, but a tombstone (the last version a booking gets) never retries: for that case the staff alert is the remedy, and staff blank the name in HBook by hand.
+  - A booking that leaves the property's scope arrives once as cancelled with an empty name: the name is blanked and the record cancelled. If it returns (confirmed, higher version) it is recorded afresh.
+  - A newer version with a different guest name (e.g. Cloud's GDPR erasure, 'Erased guest #…') replaces the name on the HBook customer, also on cancelled records. The mapping keeps only a hash of the name.
+  - WP-Cron runs only on site visits: off-season, drive `wp-cron.php` from a real hosting cron every 5 minutes so the 15-minute silence alert fires on time.
+  - The unit number is picked free inside the inventory lock; a taken unit gives 409.
+- **Mapping and changes:**
+  - Idempotent per Cloud reference, in the plugin's own options; never from request input.
+  - Newer `version` only (monotonic per reference; cursor is opaque). One HBook record per unit (`reference#index`); the whole total sits on the first unit; a unit dropped in Cloud alerts staff. Cancellations cancel the mapped record. Date or unit changes are not applied: staff are alerted to fix them by hand.
+- **Alerts:** every refusal e-mails the resort's HBook address (else the WP admin e-mail) at once, once per reason, and shows a wp-admin notice. A feed silent for 15 minutes alerts too.

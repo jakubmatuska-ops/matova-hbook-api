@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Matova HBook API
  * Description: Unified, versioned HBook API (matova/v2) for the Matova Group ecosystem. Read + scoped writes through HBook's native logic. Additive to legacy namespaces during migration.
- * Version: 2.4.2
+ * Version: 2.6.0
  * Author: Matova Group
  * Requires PHP: 7.4
  *
@@ -13,7 +13,7 @@
 
 if (!defined('ABSPATH')) { exit; }
 
-define('MHA_VERSION', '2.4.2');
+define('MHA_VERSION', '2.6.0');
 define('MHA_NS', 'matova/v2');
 define('MHA_DIR', plugin_dir_path(__FILE__));
 define('MHA_MIN_KEY_LEN', 32);
@@ -25,6 +25,7 @@ require_once MHA_DIR . 'includes/class-mha-config.php';
 require_once MHA_DIR . 'includes/class-mha-request.php';
 require_once MHA_DIR . 'includes/class-mha-store.php';      // idempotency + audit + outbox + schema
 require_once MHA_DIR . 'includes/class-mha-hbook.php';      // the only bridge to HBook internals
+require_once MHA_DIR . 'includes/class-mha-cloud-pull.php'; // 2.6.0 CLD-572: Cloud website bookings → HBook record-only (off by default)
 require_once MHA_DIR . 'includes/controllers/class-mha-controller.php';
 require_once MHA_DIR . 'includes/controllers/class-mha-meta-controller.php';
 require_once MHA_DIR . 'includes/controllers/class-mha-reservations-controller.php';
@@ -60,4 +61,5 @@ add_action('plugins_loaded', function () {
     if (class_exists('MHA_Updater')) { MHA_Updater::init(); }
     if (class_exists('MHA_TestGuard')) { MHA_TestGuard::boot(); }
     if (class_exists('MHA_Legacy_Shim')) { MHA_Legacy_Shim::boot(); }
+    if (class_exists('MHA_Cloud_Pull')) { MHA_Cloud_Pull::boot(); }
 }, 30);
