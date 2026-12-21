@@ -10,7 +10,7 @@ reads only the lines a change ADDS (git diff BASE...HEAD) and fails on:
   - any added or changed .github/*.js|cjs|mjs file (a loader next to the workflows);
   - an added package.json lifecycle script (preinstall, install, postinstall, prepare, prepublish,
     prepublishOnly, prepack, postpack);
-unless .github/autostart-allow.txt names it. Allow-list lines: `<path>` or `<path>:<key>` then `  # reason`.
+unless .github/autostart-allow.txt ON THE BASE BRANCH names it (a PR cannot allow-list itself). Allow-list lines: `<path>` or `<path>:<key>` then `  # reason`.
 A reason is required. Changing the allow-list itself is shown in the output so the reviewer reads it.
 
 Usage: python3 .github/scripts/autostart_guard.py [BASE] [HEAD]   (defaults: origin/main HEAD)
@@ -102,13 +102,14 @@ def main(argv):
     head = argv[1] if len(argv) > 1 else "HEAD"
     diff = git("diff", "--no-color", "--unified=0", f"{base}...{head}")
     try:
-        allow_text = git("show", f"{head}:{ALLOW_FILE}")
+        # read from BASE, never the PR head: a PR cannot allow-list its own file; a new entry lands first in its own PR
+        allow_text = git("show", f"{base}:{ALLOW_FILE}")
     except subprocess.CalledProcessError:
         allow_text = ""
     allow, bad = read_allow(allow_text)
     problems = bad + check(diff, allow)
     if ALLOW_FILE in git("diff", "--name-only", f"{base}...{head}").split():
-        print(f"autostart-guard: NOTE {ALLOW_FILE} changed in this diff; the reviewer reads every new entry.")
+        print(f"autostart-guard: NOTE {ALLOW_FILE} changed in this diff; new entries apply only after it is merged (the check reads the base copy), and the reviewer reads each one.")
     if problems:
         print("autostart-guard: FAIL (agent/editor auto-start code needs an allow-list entry with a reason, and S&P review)")
         for p in problems:
