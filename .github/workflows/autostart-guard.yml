@@ -1,0 +1,20 @@
+name: autostart-guard
+# Fails a PR that adds agent/editor auto-start code (.claude hooks, .gemini, .cursor/rules, .vscode folderOpen,
+# .github/*.js loaders, package.json lifecycle scripts) unless .github/autostart-allow.txt names it (AI Hulud, 7 Dec 2026).
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  autostart-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check added auto-start code
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 -I .github/scripts/autostart_guard.py "origin/${BASE_REF}" HEAD

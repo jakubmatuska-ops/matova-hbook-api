@@ -1,0 +1,4 @@
+# autostart-guard allow-list (see .github/scripts/autostart_guard.py).
+# One entry per line: <path glob>  or  <path glob>:<package.json lifecycle key>, then  # reason (required).
+# Every new entry needs Security & Privacy review. Example:
+#   package.json:prepare  # husky installs the commit-msg hook (reviewed S&P 2026-12-21)
